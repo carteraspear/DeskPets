@@ -1143,7 +1143,7 @@ def program_files():
     if not FROZEN and os.path.exists(os.path.join(folder, ".git")):
         return folder, []  # a code project: its history isn't ours to delete
     names = ["DeskPets.exe", "DeskPets-ask.exe", "_internal"] if FROZEN else [
-        "pets.py", "test_pets.py", "test_share.py", "test_exe.py", "test_uninstall.py", "test_security.py", "DeskPets.spec", "README.md", "LICENSE", ".gitignore", "__pycache__"]
+        "pets.py", "test_pets.py", "test_share.py", "test_exe.py", "test_uninstall.py", "test_security.py", "test_install.py", "installer.iss", "DeskPets.spec", "README.md", "LICENSE", ".gitignore", "__pycache__"]
     return folder, [p for p in (os.path.join(folder, n) for n in names) if os.path.exists(p)]
 
 
@@ -1155,8 +1155,8 @@ def data_files():
         os.path.join(temp, n) for n in os.listdir(temp) if re.fullmatch(r"deskpets-(Clamp|Fern|mine\d+)\.wav", n)]
 
 
-def uninstall():
-    """Remove everything. Returns what could not be removed; program files go once the pets have closed."""
+def remove_data():
+    """Remove everything but the program. Returns what could not be removed."""
     left = []
     try:
         if claude_connected():
@@ -1173,13 +1173,29 @@ def uninstall():
             pass
         except OSError:
             left.append(path)
+    try:
+        os.rmdir(HERE)  # only when empty
+    except OSError:
+        pass
+    return left
+
+
+def uninstall():
+    """Remove everything. Returns what could not be removed; program files go once the pets have closed."""
+    left = remove_data()
     folder, files = program_files()
+    installer = os.path.join(folder, "unins000.exe")  # there when DeskPets-Setup.exe installed it; also clears Windows' list of apps
+    if FROZEN and os.path.exists(installer):
+        files = []
+    else:
+        installer = ""
     # A running program can't delete itself, so a small helper waits for it to close. Folders go only when empty.
     script = ("Wait-Process -Id $env:DP_PID -Timeout 60 -ErrorAction SilentlyContinue; Start-Sleep 1; "
+              "if ($env:DP_INSTALLER) { Start-Process -FilePath $env:DP_INSTALLER -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART'; exit }; "
               "foreach ($p in ($env:DP_FILES -split '\\|')) { if ($p) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue } }; "
               "foreach ($d in ($env:DP_FOLDERS -split '\\|')) { if ((Test-Path -LiteralPath $d) -and -not (Get-ChildItem -LiteralPath $d -Force)) { Remove-Item -LiteralPath $d -Force } }")
     subprocess.Popen([POWERSHELL, "-NoProfile", "-Command", script], cwd=os.environ.get("SystemRoot", "C:\\"),
-                     env={**os.environ, "DP_PID": str(os.getpid()), "DP_FILES": "|".join(files), "DP_FOLDERS": "|".join({folder, HERE})},
+                     env={**os.environ, "DP_PID": str(os.getpid()), "DP_INSTALLER": installer, "DP_FILES": "|".join(files), "DP_FOLDERS": "|".join({folder, HERE})},
                      creationflags=subprocess.CREATE_NO_WINDOW, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return left
 
@@ -1615,6 +1631,8 @@ def start():
 if __name__ == "__main__":
     if "--ask" in sys.argv:
         sys.exit(ask(sys.argv[1:]))
+    elif "--remove-data" in sys.argv:  # run by the Windows uninstaller
+        sys.exit(1 if remove_data() else 0)
     elif "--hook" in sys.argv:
         try:
             out = hook(json.loads(sys.stdin.buffer.read()))

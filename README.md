@@ -4,11 +4,10 @@ Two pixel pets for the Windows desktop. Clamp is a productive binder clip and Fe
 
 ## Install
 
-1. Download `DeskPets.zip` from the [latest release](../../releases/latest).
-2. Right-click the zip, choose **Extract All**, and pick a folder you want to keep it in.
-3. Open `DeskPets.exe`. Keep it next to the other files it came with.
+1. Download `DeskPets-Setup.exe` from the [latest release](../../releases/latest).
+2. Open it and follow the steps. It installs just for you, so it doesn't need an administrator.
 
-You don't need Python or an installer.
+The pets start when it finishes, and DeskPets is in your Start menu. You don't need Python. To update, close the pets and run the newer `DeskPets-Setup.exe`; your pets and settings are kept.
 
 ## If Windows warns you or blocks it
 
@@ -16,21 +15,21 @@ DeskPets is free and isn't code-signed. Signing certificates cost money every ye
 
 ### 1. Check your download
 
-Open PowerShell in the folder with the zip and run:
+Open PowerShell in the folder with the download and run:
 
 ```powershell
-Get-FileHash .\DeskPets.zip
+Get-FileHash .\DeskPets-Setup.exe
 ```
 
-The long code should match the one in `DeskPets.zip.sha256` on the [release page](../../releases/latest). If it doesn't match, delete the zip and don't run it. Every release is built and tested from this code by GitHub, and you can read the [build steps](.github/workflows/build.yml).
+The long code should match the one in `DeskPets-Setup.exe.sha256` on the [release page](../../releases/latest). If it doesn't match, delete the file and don't run it. Every release is built and tested from this code by GitHub, and you can read the [build steps](.github/workflows/build.yml).
 
 ### 2. Allow it
 
 Which message do you see?
 
 - **"Windows protected your PC" (SmartScreen).** Click **More info**, then **Run anyway**. You only need to do this once.
-- **Your browser says the file isn't commonly downloaded.** Open the browser's downloads list, find the zip, and choose **Keep**.
-- **To skip the SmartScreen message,** right-click the zip *before* extracting it, choose **Properties**, tick **Unblock**, and click **OK**.
+- **Your browser says the file isn't commonly downloaded.** Open the browser's downloads list, find `DeskPets-Setup.exe`, and choose **Keep**.
+- **To skip the SmartScreen message,** right-click `DeskPets-Setup.exe` *before* opening it, choose **Properties**, tick **Unblock**, and click **OK**.
 - **"Smart App Control blocked an app that may be unsafe."** Smart App Control has no "run anyway" button and no way to allow a single app. Please don't turn it off for this: that lowers protection for your whole PC. Run DeskPets with Python instead, as below. It is the same app.
 - **Your antivirus removed it.** Unsigned apps packaged from Python are sometimes flagged by mistake. If you'd rather not add an exception, run it with Python.
 - **A work or school PC blocks it.** Ask whoever manages the PC.
@@ -58,7 +57,7 @@ Right-click a pet for its menu:
 
 ## Uninstall
 
-Right-click a pet, choose **Settings**, then **Uninstall DeskPets**. It asks first, then removes your settings, the pets you drew, the shortcuts, the Claude Code connection and the program. Pets you exported are kept. If you run it from a Git copy of this project, the project folder stays.
+Right-click a pet, choose **Settings**, then **Uninstall DeskPets**. It asks first, then removes your settings, the pets you drew, the shortcuts, the Claude Code connection and the program. Removing DeskPets from Windows Settings, under **Apps**, does the same. Pets you exported are kept. If you run it from a Git copy of this project, the project folder stays.
 
 ## Connect an AI assistant
 
@@ -94,7 +93,7 @@ pyinstaller DeskPets.spec
 python test_exe.py
 ```
 
-This makes `dist/DeskPets`. Pushing a tag such as `v1.0` makes GitHub do all of the above and publish the release.
+This makes `dist/DeskPets`. [Inno Setup](https://jrsoftware.org/isinfo.php) turns that into the installer with `ISCC installer.iss`. `test_install.py` installs and uninstalls for real, so it only runs on GitHub. Pushing a tag such as `v1.0` makes GitHub do all of the above and publish the release.
 
 ## License
 

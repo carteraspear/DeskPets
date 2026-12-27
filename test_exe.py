@@ -1,9 +1,9 @@
-"""Self-check for the packaged programs in dist/DeskPets. Close the pets first."""
-import json, os, subprocess, tempfile, time
+"""Self-check for the packaged programs in dist/DeskPets, or in the folder given. Close the pets first."""
+import json, os, subprocess, sys, tempfile, time
 from multiprocessing.connection import Client, Listener
 import pets
 
-folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dist", "DeskPets")
+folder = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "dist", "DeskPets")
 env = {**os.environ, "APPDATA": tempfile.mkdtemp()}
 data = os.path.join(env["APPDATA"], "DeskPets"); os.makedirs(data); key = os.urandom(32)
 with open(os.path.join(data, "pipe.key"), "wb") as f: f.write(key)
