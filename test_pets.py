@@ -155,6 +155,27 @@ fur = next(b for b in widgets(mw) if getattr(b, "keep", 0) and b["bg"] == pets.D
 answers.append("#2040a0"); fur.invoke(); assert mw["bg"] == "#2040a0" and mw.editor.grid("front")[5][5] == "#2040a0"
 button(mw, "Reset").invoke(); assert pets.colors["Fern"] == pets.DEFAULTS["Fern"] and mw["bg"] == "#a86038"
 
+# each pet has its own bubble colours
+def swatch(c): return next(b for b in widgets(mw) if getattr(b, "keep", 0) and b["bg"] == c)
+yellow = pets.DEFAULTS["Bubble"]["Background"]
+answers.append("#c0e0ff"); swatch(yellow).invoke(); assert fern.bubble.bg == "#c0e0ff"
+clamp.say("hi"); pet.say("hi"); assert clamp.bubble.bg == pet.bubble.bg == yellow
+pets.Editor(mw, pet); answers.append("#ffd0d0"); swatch(yellow).invoke(); assert pet.bubble.bg == "#ffd0d0" and fern.who["bubble"]["Background"] == "#c0e0ff"
+assert json.load(open(pets.MY_PETS))[0]["bubble"]["Background"] == "#ffd0d0"
+pets.people["Fern"]["bubble"] = {}; pets.load_settings(); assert pets.bubble_colors(fern.who)["Background"] == "#c0e0ff"
+pets.Editor(mw, fern); snap(mw, "shot-bubble.png"); [b for b in widgets(mw) if isinstance(b, tkinter.Button) and b["text"] == "Reset"][1].invoke()
+assert pets.bubble_colors(fern.who) == pets.DEFAULTS["Bubble"]
+pets.read_person(fern.who, {"bubble": {"Background": 5, "Flower": "red", "x": "#ffffff"}}); assert fern.who["bubble"] == {}
+
+# squeak pitch: Fern high and Clamp low, as always, and changeable
+def sound(p): return open(p.squeak, "rb").read()
+high, low = sound(fern), sound(clamp); assert high != low
+assert high == open(pets.make_squeak("check", 1100), "rb").read() and low == open(pets.make_squeak("check", 700), "rb").read()
+pets.Editor(mw, pet); snap(mw, "shot-squeak.png")
+for name, want in (("Low", low), ("High", high)):
+    next(b for b in widgets(mw) if isinstance(b, tkinter.Radiobutton) and b["text"] == name).invoke()
+    assert sound(pet) == want and json.load(open(pets.MY_PETS))[0]["squeak"] == name and sound(fern) == high
+
 # names, personalities and phrases
 pets.show_pets(mw); snap(mw, "shot-mypets.png")
 for lines in pets.PERSONALITIES.values(): assert len(set(lines)) == len(lines) == 14

@@ -60,7 +60,7 @@ messagebox.showerror = lambda t, m, **k: errors.append(m)
 def save_as(**k): save_as.name = k["initialfile"]; return path
 filedialog.asksaveasfilename = save_as; filedialog.askopenfilename = lambda **k: path
 slot = pets.new_slot('Blue: "1"'); front, side, pal = pets.TEMPLATES["Cat"]
-slot.update(personality="Grumpy", phrases={"Grumpy": ["mrow"]}, front=[[pal.get(c, ".") for c in r] for r in front], side=[[pal.get(c, ".") for c in r] for r in side])
+slot.update(personality="Grumpy", phrases={"Grumpy": ["mrow"]}, bubble={"Background": "#ddeeff", "Flower": "#ffffff"}, front=[[pal.get(c, ".") for c in r] for r in front], side=[[pal.get(c, ".") for c in r] for r in side])
 pets.slots.append(slot); pets.add_drawn(root, everyone, slot)
 pets.open_pets(root, everyone); mw = pets.open_windows["My pets"]
 button(mw, "Export").invoke(); assert save_as.name == "Blue 1" and "shown" not in json.load(open(path))

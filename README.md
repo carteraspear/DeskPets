@@ -13,7 +13,7 @@ pythonw %USERPROFILE%\DeskPets\pets.py
 Right-click a pet for its menu:
 
 - **Settings:** start with Windows, squeak, walk around, minutes to wait for an answer.
-- **My pets:** up to five pets. Create one from a template or from scratch, and change names, personalities, phrases and colors. **Export** saves a pet you drew as a `.deskpet` file to share, and **Import a pet** adds one from a file.
+- **My pets:** up to five pets. Create one from a template or from scratch, and change names, personalities, phrases, colors, speech bubbles and squeaks. **Export** saves a pet you drew as a `.deskpet` file to share, and **Import a pet** adds one from a file.
 
 "Start with Windows" copies a shortcut named `DeskPets.lnk` from this folder, so make one that runs `pythonw pets.py` first.
 

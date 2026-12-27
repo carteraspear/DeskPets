@@ -166,8 +166,8 @@ PERSONALITIES = {
 
 # Names and personalities of the two built-in pets; drawn pets keep theirs in their slot.
 people = {
-    "Fern": {"name": "Fern", "personality": "Shy", "phrases": {}, "removed": False},
-    "Clamp": {"name": "Clamp", "personality": "Productive", "phrases": {}, "removed": False},
+    "Fern": {"name": "Fern", "personality": "Shy", "phrases": {}, "bubble": {}, "squeak": "High", "removed": False},
+    "Clamp": {"name": "Clamp", "personality": "Productive", "phrases": {}, "bubble": {}, "squeak": "Low", "removed": False},
 }
 
 
@@ -182,6 +182,9 @@ colors = {k: dict(v) for k, v in DEFAULTS.items()}
 options = {"Squeak": True, "Walk": True, "WaitMinutes": 3}
 
 
+PITCH = {"Low": 700, "High": 1100}
+
+
 def clean_lines(lines):
     """Non-empty phrases, without repeats, at a length a bubble can hold."""
     return list(dict.fromkeys(l.strip()[:200] for l in lines if isinstance(l, str) and l.strip()))[:100]
@@ -194,6 +197,10 @@ def read_person(who, saved):
         who["personality"] = saved["personality"]
     if isinstance(saved.get("phrases"), dict):
         who["phrases"] = {k: clean_lines(v) for k, v in saved["phrases"].items() if k in PERSONALITIES and isinstance(v, list) and clean_lines(v)}
+    if saved.get("squeak") in ("Low", "High"):
+        who["squeak"] = saved["squeak"]
+    if isinstance(saved.get("bubble"), dict):
+        who["bubble"] = {k: v for k, v in saved["bubble"].items() if k in DEFAULTS["Bubble"] and isinstance(v, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", v)}
 
 
 def load_settings():
@@ -229,9 +236,14 @@ def brightness(c): return sum(w * (v / 255) ** 2.2 for w, v in zip((0.2126, 0.71
 def text_on(c): return "black" if brightness(c) > 0.18 else "white"  # whichever contrasts more
 
 
-def palette(name):
+def bubble_colors(who):
+    """A pet's own bubble colours; colors["Bubble"] fills in for a pet that never chose any."""
+    return {**colors["Bubble"], **who["bubble"]}
+
+
+def palette(name, c=None):
     """Sprite letters to colours, with this pet's chosen colours applied."""
-    c, p = colors[name], dict(COLORS)
+    c, p = c or colors[name], dict(COLORS)
     if name == "Clamp":
         p.update(T=c["Body"], t=darker(c["Body"]), O=c["Tie"], S=c["Wires"])
     elif name == "Fern":
@@ -263,7 +275,7 @@ MAX_PETS = 5  # built-in and drawn together
 
 
 def new_slot(name):
-    return {"name": name, "personality": "Cheerful", "phrases": {}, "shown": False, "front": blank(), "side": blank()}
+    return {"name": name, "personality": "Cheerful", "phrases": {}, "bubble": {}, "squeak": "High", "shown": False, "front": blank(), "side": blank()}
 
 
 slots = []  # one per drawn pet
@@ -283,7 +295,7 @@ def read_drawing(s):
 
 def export_pet(slot, path):
     with open(path, "w", encoding="utf-8") as f:
-        json.dump({"deskpet": 1, **{k: slot[k] for k in ("name", "personality", "phrases", "front", "side")}}, f)
+        json.dump({"deskpet": 1, **{k: slot[k] for k in ("name", "personality", "phrases", "squeak", "front", "side")}, "bubble": bubble_colors(slot)}, f)
 
 
 def import_pet(path):
@@ -453,7 +465,7 @@ class Pet:
     has_art = True
     hop = False  # bounce while walking, for pets with a single side view
 
-    def __init__(self, root, key, who, art, blink, blink_row, walk, start, pitch):
+    def __init__(self, root, key, who, art, blink, blink_row, walk, start):
         self.root, self.key, self.who, self.last_line = root, key, who, None  # key never changes; who holds name and personality
         self.px = max(3, round(4 * root.winfo_fpixels("1i") / 96))
         self.size = 20 * self.px
@@ -466,7 +478,7 @@ class Pet:
         self.pic = tk.Label(w, bg=KEY, bd=0)
         self.pic.pack()
         self.paint()
-        self.squeak = make_squeak(key, pitch)
+        self.tune()
         l, t, r, b = work_area(0, 0)
         self.x, self.y, self.vy = l + int((r - l) * start), b - self.size, 0
         self.target, self.pause, self.tick = self.x, 60, 0
@@ -494,6 +506,8 @@ class Pet:
     def save(self): save_settings()
 
     def phrases(self): return self.who["phrases"].get(self.who["personality"]) or PERSONALITIES[self.who["personality"]]
+
+    def tune(self): self.squeak = make_squeak(self.key, PITCH[self.who["squeak"]])
 
     def main_color(self): return next(iter(colors[self.key].values()))
 
@@ -660,7 +674,7 @@ class Custom(Pet):
 
     def __init__(self, root, slot, start):
         self.slot = slot
-        super().__init__(root, f"mine{next(self.count)}", slot, None, None, 0, (), start, 900)
+        super().__init__(root, f"mine{next(self.count)}", slot, None, None, 0, (), start)
         if not (self.slot["shown"] and drawn(self.slot["front"])):
             self.hidden = True
             self.win.withdraw()
@@ -704,7 +718,8 @@ class Bubble:
     def __init__(self, pet, who, text, q=None, answer=None, skip=None):
         u = self.u = pet.px / 4
         wrap = int((320 if q else 230) * u)
-        bg = self.bg = colors["Bubble"]["Background"]
+        chosen = bubble_colors(pet.who)
+        bg = self.bg = chosen["Background"]
         fg = text_on(bg)
         self.win = w = tk.Toplevel(pet.root, bg=KEY)
         w.withdraw(); w.overrideredirect(True); w.attributes("-topmost", True, "-transparentcolor", KEY)
@@ -744,7 +759,7 @@ class Bubble:
         self.w, self.h = box.winfo_reqwidth() + int(36 * u), box.winfo_reqheight() + int(46 * u)
         self.canvas.config(width=self.w, height=self.h)
         self.canvas.create_window(int(15 * u), int(18 * u), window=box, anchor="nw")
-        self.flower = picture(pet.root, FLOWER, palette("Bubble"), max(2, round(3 * u)))
+        self.flower = picture(pet.root, FLOWER, palette("Bubble", chosen), max(2, round(3 * u)))
         self.canvas.create_image(self.w, 0, image=self.flower, anchor="ne", tags="flower")
         self.tx = None
         self.place(pet)
@@ -865,10 +880,10 @@ TEMPLATES = {
     "Puppy": (PUPPY, PUPPY_SIDE, {**BASE, "B": "#d9a05b", "E": "#8a5a34", "C": "#fff0d8", "P": "#f08a94"}),
     "Cat": (CAT, CAT_SIDE, {**BASE, "B": "#9aa0b4", "E": "#666c84", "C": "#f2f2f6", "P": "#f0a0b0", "Y": "#b8d850"}),
 }
-# art, blink, blink row, walk, starting place, squeak pitch. The first one listed is the first pet.
+# art, blink, blink row, walk, starting place. The first one listed is the first pet.
 BUILT_IN = {
-    "Fern": (FERN, FERN_BLINK, 7, FERN_WALK, 0.85, 1100),
-    "Clamp": (CLAMP, CLAMP_BLINK, 9, CLAMP_WALK, 0.70, 700),
+    "Fern": (FERN, FERN_BLINK, 7, FERN_WALK, 0.85),
+    "Clamp": (CLAMP, CLAMP_BLINK, 9, CLAMP_WALK, 0.70),
 }
 
 
@@ -1192,30 +1207,27 @@ def show_pets(w):
 
     last = tk.Frame(f)
     last.grid(row=100, column=0, columnspan=7, sticky="ew", pady=(10, 0))
-    tk.Label(last, text="Speech bubble:", font=FONT).pack(side="left")
-    part_colors(last, "Bubble", lambda: next(p for p in pets if not p.hidden).say("How does this look?"))
     tk.Button(last, text="Done", command=w.destroy, padx=14).pack(side="right")
     theme()
 
 
-def part_colors(parent, group, changed):
-    """Named colour swatches for a built-in pet or the bubble, with a reset button."""
+def part_colors(parent, current, defaults, changed):
+    """A row of named colour swatches that edit `current`, with a reset button."""
     swatches = {}
     def apply():
         for part, s in swatches.items():
-            s.config(bg=colors[group][part], activebackground=colors[group][part])
-        save_settings()
+            s.config(bg=current[part], activebackground=current[part])
         changed()
         theme()
     def pick(part):
-        c = ask_color(parent, colors[group][part], part)
+        c = ask_color(parent, current[part], part)
         if c:
-            colors[group][part] = c
+            current[part] = c
             apply()
     def reset():
-        colors[group].update(DEFAULTS[group])
+        current.update(defaults)
         apply()
-    for part, c in colors[group].items():
+    for part, c in current.items():
         tk.Label(parent, text=part, font=FONT).pack(side="left", padx=(8, 3))
         swatches[part] = swatch(parent, c, lambda p=part: pick(p), 3)
         swatches[part].pack(side="left")
@@ -1306,9 +1318,27 @@ class Editor:
             tk.Button(fill, text="Outline", command=lambda: self.autofill(True), font=FONT, padx=6).pack(side="left", padx=4)
         else:
             row = tk.Frame(f); row.pack(fill="x")
-            part_colors(row, pet.key, lambda: (pet.paint(), self.refresh()))
+            part_colors(row, colors[pet.key], DEFAULTS[pet.key], lambda: (save_settings(), pet.paint(), self.refresh()))
             tk.Label(f, text=f"{pet.name}'s shape is locked. To draw on a copy, create a new pet and autofill it.", font=("Segoe UI", 9)).pack(anchor="w", pady=(8, 0))
-        tk.Button(f, text="Done", command=w.destroy, padx=14).pack(anchor="e", pady=(10, 0))
+        row = tk.Frame(f); row.pack(fill="x", pady=(10, 0))
+        tk.Label(row, text="Speech bubble:", font=FONT).pack(side="left")
+        bubble = bubble_colors(pet.who)
+        def changed():
+            pet.who["bubble"] = dict(bubble)
+            pet.save()
+            pet.say("How does this look?")
+        part_colors(row, bubble, DEFAULTS["Bubble"], changed)
+        row = tk.Frame(f); row.pack(fill="x", pady=(10, 0))
+        tk.Label(row, text="Squeak:", font=FONT).pack(side="left")
+        pitch = tk.StringVar(f, pet.who["squeak"])
+        def retune():
+            pet.who["squeak"] = pitch.get()
+            pet.save()
+            pet.tune()
+            squeak(pet.squeak)
+        for t in PITCH:
+            tk.Radiobutton(row, text=t, value=t, variable=pitch, font=FONT, command=retune).pack(side="left")
+        tk.Button(row, text="Done", command=w.destroy, padx=14).pack(side="right")
         self.refresh()
 
     def grid(self, view):
