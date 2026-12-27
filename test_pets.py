@@ -7,7 +7,7 @@ assert pets.find_question("Why? Because.") is None and pets.find_question("") is
 tmp = tempfile.mkdtemp()  # leave the real settings, drawings and startup shortcut alone
 pets.SETTINGS, pets.MY_PETS, pets.STARTUP, pets.SHORTCUT = (os.path.join(tmp, n) for n in ("settings.json", "my_pets.json", "startup.lnk", "DeskPets.lnk"))
 open(pets.SHORTCUT, "w").close()
-for a in [pets.CLAMP, pets.FERN] + pets.FERN_WALK + pets.CLAMP_WALK:
+for a in [pets.PUPPY, pets.PUPPY_SIDE, pets.CAT, pets.CAT_SIDE, pets.CLAMP, pets.FERN] + pets.FERN_WALK + pets.CLAMP_WALK:
     assert len(a) == 20 and all(len(r) == 20 for r in a)
 
 def run_hook(ev):
@@ -18,9 +18,9 @@ def run_hook(ev):
 STOP = {"hook_event_name": "Stop", "last_assistant_message": "Done.\n\nPush it?", "cwd": "C:/x/demo"}
 p = run_hook(STOP); assert p.stdout.read() == b"" and p.wait() == 0  # pets closed: stays silent
 
-root, clamp, fern = pets.start()
+root, everyone = pets.start(); fern, clamp = everyone
 # ignore the real mouse, so using the computer during the test can't change the result
-for pet in clamp.all: pet.win.attributes("-disabled", True)
+for pet in everyone: pet.win.attributes("-disabled", True)
 make = pets.Bubble.__init__
 def make_disabled(self, *a, **k): make(self, *a, **k); self.win.attributes("-disabled", True)
 pets.Bubble.__init__ = make_disabled
@@ -110,53 +110,100 @@ pets.colors["Fern"]["Fur"] = "#000000"; pets.load_settings(); assert pets.colors
 for bad in ('{"Fern": {"Fur": "red; x"}}', "[]", "nope"):
     open(pets.SETTINGS, "w").write(bad); pets.load_settings(); assert pets.colors["Fern"]["Fur"] == "#123456"
 
-# appearance: draw a pet
-pets.open_appearance(root, clamp.all); aw = pets.open_windows["Appearance"]; ed = aw.editor; pet = clamp.all[2]; c = ed.cell
-button(aw, "Reset colors").invoke(); assert pets.colors == pets.DEFAULTS
-before = json.dumps([pets.FERN, pets.FERN_WALK, pets.CLAMP, pets.CLAMP_WALK])
-assert pet.hidden and button(aw, "Show on desktop")["state"] == "disabled"  # nothing drawn yet
+# my pets
+from tkinter import messagebox, colorchooser
+sw.destroy(); answers = []
+messagebox.askyesno = lambda *a, **k: answers.pop()
+colorchooser.askcolor = lambda *a, **k: (None, answers.pop())
+art = lambda: json.dumps([pets.FERN, pets.FERN_WALK, pets.CLAMP, pets.CLAMP_WALK]); before = art()
+pets.colors["Fern"].update(pets.DEFAULTS["Fern"])
+pets.open_pets(root, everyone); mw = pets.open_windows["My pets"]
+assert mw["bg"] == pets.DEFAULTS["Fern"]["Fur"]  # coloured by the first pet
+def boxes(): return [b for b in widgets(mw) if b.winfo_class() == "TCombobox"]
+assert [b.get() for b in boxes()] == ["Shy", "Productive"]
+
+# a new pet, with the pointer's tip deciding the square
+button(mw, "Create a new pet").invoke(); ed = mw.editor; pet = everyone[2]; c = ed.cell; pet.win.attributes("-disabled", True)
+assert pet.hidden and button(mw, "Show on desktop")["state"] == "disabled"
+cv = ed.canvas["front"]; root.update()
+for x, y in ((0, 0), (c - 1, c - 1), (c, c), (20 * c - 1, 20 * c - 1)):
+    cv.event_generate("<Motion>", x=x, y=y); box = cv.coords("hover")
+    cv.event_generate("<Button-1>", x=x, y=y); cv.event_generate("<ButtonRelease-1>", x=x, y=y); root.update()
+    assert ed.grid("front")[y // c][x // c] == "#262230" and box[0] <= x + 1 <= box[2] + 2, (x, y, box)
+assert sum(q != "." for r in ed.grid("front") for q in r) == 3
+ed.replace(pets.blank(), pets.blank())
 ed.press("front", 1, 1); ed.drag("front", 5 * c + 1, 1); ed.drag("front", 900, 1); ed.commit()  # fast stroke, off the edge
-assert ed.slot["front"][0] == ["#262230"] * 20 and not pets.drawn(ed.slot["side"])
-ed.undo(); assert not pets.drawn(ed.slot["front"])
-button(aw, "Fern outline").invoke(); assert {x for r in ed.slot["front"] for x in r} == {".", "#262230", "#ffffff"}
-snap(aw, "shot-outline.png")
-button(aw, "Fern in color").invoke(); assert ed.slot["front"][5][5] == pets.DEFAULTS["Fern"]["Fur"]
+assert pet.slot["front"][0] == ["#262230"] * 20 and not pets.drawn(pet.slot["side"])
+ed.undo(); assert not pets.drawn(pet.slot["front"])
+for name in ("Clamp", "Cat", "Puppy", "Fern"):
+    ed.template.set(name); button(mw, "Outline").invoke()
+    assert {x for r in pet.slot["front"] for x in r} == {".", "#262230", "#ffffff"}
+    button(mw, "In color").invoke(); assert pets.drawn(pet.slot["side"]) == (name != "Clamp"); snap(mw, f"shot-t-{name}.png")
+assert pet.slot["front"][5][5] == pets.DEFAULTS["Fern"]["Fur"]
 ed.use("#3366cc"); ed.tool.set("Fill"); ed.press("front", 6 * c + 1, 4 * c + 1); ed.commit()
-assert ed.slot["front"][4][5] == "#3366cc" and ed.slot["side"][3][12] == pets.DEFAULTS["Fern"]["Fur"]  # only the clicked view
-ed.tool.set("Erase"); ed.press("front", 2 * c + 1, 1); ed.commit(); assert ed.slot["front"][0][2] == "."
-ed.name.delete(0, "end"); ed.name.insert(0, "Blue")
-button(aw, "Show on desktop").invoke(); assert not pet.hidden and pet.name == "Blue"
-snap(aw, "shot-editor.png")
+assert pet.slot["front"][4][5] == "#3366cc" and pet.slot["side"][3][12] == pets.DEFAULTS["Fern"]["Fur"]  # only the clicked view
+answers.append("#44aa55"); button(mw, "Change this color everywhere").invoke()
+assert pet.slot["front"][4][5] == "#44aa55" and "#3366cc" not in str(pet.slot)
+ed.tool.set("Erase"); ed.press("front", 2 * c + 1, 1); ed.commit(); assert pet.slot["front"][0][2] == "."
+button(mw, "Show on desktop").invoke(); assert not pet.hidden
 pet.close(); pet.pause, pet.target, x = 0, pet.x - 200, pet.x; wait(lambda: pet.x < x - 60)
-shot_box = (pet.x, pet.y - pet.px, pet.x + pet.size, pet.y + pet.size)
-if "--shots" in sys.argv: ImageGrab.grab(shot_box).save("shot-mine.png")
-assert before == json.dumps([pets.FERN, pets.FERN_WALK, pets.CLAMP, pets.CLAMP_WALK])  # drawing never touches the originals
-# names and personalities
+
+# built-in pets: same screen, colours only
+pets.Editor(mw, fern); assert not mw.editor.canvas["front"].bind("<Button-1>")
+snap(mw, "shot-fern-edit.png")
+fur = next(b for b in widgets(mw) if getattr(b, "keep", 0) and b["bg"] == pets.DEFAULTS["Fern"]["Fur"])
+answers.append("#2040a0"); fur.invoke(); assert mw["bg"] == "#2040a0" and mw.editor.grid("front")[5][5] == "#2040a0"
+button(mw, "Reset").invoke(); assert pets.colors["Fern"] == pets.DEFAULTS["Fern"] and mw["bg"] == "#a86038"
+
+# names, personalities and phrases
+pets.show_pets(mw); snap(mw, "shot-mypets.png")
 for lines in pets.PERSONALITIES.values(): assert len(set(lines)) == len(lines) == 14
-assert pets.people == {"Clamp": {"name": "Clamp", "personality": "Productive"}, "Fern": {"name": "Fern", "personality": "Shy"}}
 said = []; fern.say, say = said.append, fern.say
 for _ in range(300): fern.chat()
 assert set(said) == set(pets.PERSONALITIES["Shy"]) and all(a != b for a, b in zip(said, said[1:]))
-aw.names[1].set("  Juniper with a very long name  "); assert fern.name == "Juniper with a very "
-aw.tabs.select(1); root.update()
-boxes = [b for b in widgets(aw) if b.winfo_class() == "TCombobox"]; assert [b.get() for b in boxes] == ["Productive", "Shy"] + ["Cheerful"] * 3
-boxes[1].set("Sleepy"); boxes[1].event_generate("<<ComboboxSelected>>"); root.update(); assert said[-1] in pets.PERSONALITIES["Sleepy"]
-boxes[2].set("Grumpy"); boxes[2].event_generate("<<ComboboxSelected>>"); root.update(); assert pet.slot["personality"] == "Grumpy"
-snap(aw, "shot-names.png")
-fern.paint(); assert pets.palette(fern.key)["B"] == pets.DEFAULTS["Fern"]["Fur"]  # a rename leaves the look alone
-pets.people["Fern"].update(name="x", personality="Shy"); pets.load_settings()
-assert fern.name == "Juniper with a very" and fern.who["personality"] == "Sleepy"
-aw.names[1].set(""); assert fern.name == "Fern"
-pets.read_person(pets.people["Fern"], {"name": 5, "personality": "Rude"}); assert fern.name == "Fern" and fern.who["personality"] == "Sleepy"
-old = {k: v for k, v in pets.slots[1].items() if k != "personality"}  # drawings saved before personalities existed
-json.dump([old] * 3, open(pets.MY_PETS + "2", "w")); real_file, pets.MY_PETS = pets.MY_PETS, pets.MY_PETS + "2"
-mine = json.dumps(pets.slots); pets.load_slots(); assert os.path.exists(pets.MY_PETS); pets.MY_PETS = real_file; pets.load_slots(); assert json.dumps(pets.slots) == mine
+mw.names[pet.key].set("Blue"); assert pet.name == "Blue"
+mw.names["Fern"].set("  Juniper with a very long name  "); assert fern.name == "Juniper with a very "
+b = boxes()[0]; b.set("Sleepy"); b.event_generate("<<ComboboxSelected>>"); root.update(); assert said[-1] in pets.PERSONALITIES["Sleepy"]
+b = boxes()[2]; b.set("Grumpy"); b.event_generate("<<ComboboxSelected>>"); root.update(); assert pet.slot["personality"] == "Grumpy"
+def phrases(text, press="Save"):
+    pets.open_phrases(mw, fern); pw = pets.open_windows["Phrases"]
+    pw.text.delete("1.0", "end"); pw.text.insert("1.0", text); snap(pw, "shot-phrases.png"); button(pw, press).invoke()
+phrases("one\n\n  two  \none"); assert fern.phrases() == ["one", "two"] and clamp.phrases() == pets.PERSONALITIES["Productive"]
+phrases("only"); fern.chat(); fern.chat(); assert said[-2:] == ["only", "only"]
+phrases("nope", "Cancel"); assert fern.phrases() == ["only"]
+pets.people["Fern"].update(name="x", personality="Shy", phrases={}); pets.load_settings()
+assert fern.name == "Juniper with a very" and fern.phrases() == ["only"]
+phrases("  "); assert fern.phrases() == pets.PERSONALITIES["Sleepy"]
+mw.names["Fern"].set(""); assert fern.name == "Fern"
+pets.read_person(pets.people["Fern"], {"name": 5, "personality": "Rude", "phrases": {"Shy": [1], "Bad": ["x"]}})
+assert fern.name == "Fern" and fern.who["personality"] == "Sleepy" and fern.who["phrases"] == {}
 fern.say = say
-# drawn pets answer when the other two are closed, and survive a restart
-clamp.hide(); fern.hide(); p = run_hook(STOP); wait(lambda: pet.shown); click(pet, "Yes"); assert result(p)
-clamp.show(); fern.show()
-keep = json.dumps(pets.slots); ed.slot.update(front=pets.blank(), name="x"); pets.load_slots(); assert json.dumps(pets.slots) == keep
-ed.replace(pets.blank(), pets.blank()); assert pet.hidden  # erased completely: leaves the desktop
+
+# drawings survive a reload, including the older file with three slots and no phrases
+keep = json.dumps(pets.slots); pets.load_slots(); assert json.dumps(pets.slots) == keep
+old = [{k: v for k, v in pets.slots[0].items() if k not in ("personality", "phrases")}] + [
+    {"name": f"My pet {i}", "shown": False, "front": pets.blank(), "side": pets.blank()} for i in (2, 3)]
+real_file, pets.MY_PETS = pets.MY_PETS, pets.MY_PETS + "2"; json.dump(old, open(pets.MY_PETS, "w")); pets.load_slots()
+assert len(pets.slots) == 1 and pets.slots[0]["front"] == pet.slot["front"]
 open(pets.MY_PETS, "w").write("broken"); pets.load_slots(); assert open(pets.MY_PETS + ".unreadable").read() == "broken"
+pets.MY_PETS = real_file; pets.slots[:] = [pet.slot]
+
+# five at most, and deleting asks first
+for _ in range(2): pets.show_pets(mw); button(mw, "Create a new pet").invoke()
+pets.show_pets(mw); assert len(everyone) == 5 and button(mw, "Create a new pet")["state"] == "disabled"
+def crosses(): return [b for b in widgets(mw) if isinstance(b, tkinter.Button) and b["text"] == "\u2715"]
+answers.append(False); crosses()[4].invoke(); assert len(everyone) == 5
+for _ in range(2): answers.append(True); crosses()[3].invoke()
+assert len(everyone) == 3 and len(json.load(open(pets.MY_PETS))) == 1
+# deleting Fern hands over her question, recolours the windows, and she can come back unchanged
+p = run_hook(STOP); wait(lambda: fern.shown); answers.append(True); crosses()[0].invoke()
+assert everyone[0] is clamp and clamp.shown and mw["bg"] == pets.DEFAULTS["Clamp"]["Body"]; click(clamp, "Yes"); assert result(p)
+pets.people["Fern"]["removed"] = False; pets.load_settings(); assert pets.people["Fern"]["removed"]
+clamp.hide(); p = run_hook(STOP); wait(lambda: pet.shown); click(pet, "Yes"); assert result(p)  # drawn pets answer too
+button(mw, "Bring back Fern").invoke(); fern = everyone[0]; assert fern.key == "Fern" and mw["bg"] == pets.DEFAULTS["Fern"]["Fur"]
+# erasing the only visible drawing brings somebody back
+for k in (fern, clamp): k.hide()
+pets.Editor(mw, pet); button(mw, "Clear").invoke(); assert pet.hidden and not fern.hidden
+assert before == art()
 root.destroy()
 print("ok")

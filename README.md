@@ -13,13 +13,21 @@ pythonw %USERPROFILE%\DeskPets\pets.py
 Right-click a pet for its menu:
 
 - **Settings:** start with Windows, squeak, walk around, minutes to wait for an answer.
-- **Appearance:** draw up to three pets of your own, change names and personalities, change colors.
+- **My pets:** up to five pets. Create one from a template or from scratch, and change names, personalities, phrases and colors. **Export** saves a pet you drew as a `.deskpet` file to share, and **Import a pet** adds one from a file.
 
 "Start with Windows" copies a shortcut named `DeskPets.lnk` from this folder, so make one that runs `pythonw pets.py` first.
 
+## Other AI assistants
+
+Settings, then **Connect an AI assistant**, gives you instructions to paste into any assistant that can run commands. They use this command, which prints the answer, or exits with code 1 when nobody answered:
+
+```
+python pets.py --ask "Deploy now?" --option "Yes" --option "Later" --from "My assistant"
+```
+
 ## Claude Code questions
 
-Add this to `.claude/settings.json` in your user folder. Clamp asks multiple-choice questions, and Fern asks when a reply ends in a question. With the pets closed, or with no answer in time, Claude Code asks as usual.
+The same screen has a **Connect** button for Claude Code. To do it by hand, add this to `.claude/settings.json` in your user folder. Clamp asks multiple-choice questions, and Fern asks when a reply ends in a question. With the pets closed, or with no answer in time, Claude Code asks as usual.
 
 ```json
 {
@@ -43,4 +51,4 @@ The command uses Git Bash, which comes with Git for Windows.
 
 ## Test
 
-Close the pets, then run `python test_pets.py`. It opens real windows for a few seconds.
+Close the pets, then run `python test_pets.py` and `python test_share.py`. Each opens real windows for a few seconds.
