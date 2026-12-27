@@ -204,8 +204,8 @@ PERSONALITIES = {
 
 # Names and personalities of the two built-in pets; drawn pets keep theirs in their slot.
 people = {  # "given": False on newer installs, which start with only Braid
-    "Fern": {"name": "Fern", "personality": "Shy", "phrases": {}, "bubble": {}, "squeak": "High", "removed": False, "given": True},
-    "Clamp": {"name": "Clamp", "personality": "Productive", "phrases": {}, "bubble": {}, "squeak": "Low", "removed": False, "given": True},
+    "Fern": {"name": "Fern", "personality": "Shy", "phrases": {}, "bubble": {}, "squeak": "High", "edits": {}, "removed": False, "given": True},
+    "Clamp": {"name": "Clamp", "personality": "Productive", "phrases": {}, "bubble": {}, "squeak": "Low", "edits": {}, "removed": False, "given": True},
 }
 
 
@@ -242,6 +242,13 @@ def read_person(who, saved):
         who["bubble"] = {k: v for k, v in saved["bubble"].items() if k in DEFAULTS["Bubble"] and isinstance(v, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", v)}
 
 
+def read_edits(saved):
+    """Squares drawn over a built-in pet: per view, N rows of N, where "" means untouched. Anything odd is ignored."""
+    good = lambda g: isinstance(g, list) and len(g) == N and all(isinstance(r, list) and len(r) == N and all(
+        isinstance(c, str) and (c in ("", ".") or re.fullmatch(r"#[0-9a-fA-F]{6}", c)) for c in r) for r in g)
+    return {v: saved[v] for v in ("front", "side") if good(saved.get(v))} if isinstance(saved, dict) else {}
+
+
 def load_settings():
     try:
         with open(SETTINGS, encoding="utf-8") as f:
@@ -253,6 +260,7 @@ def load_settings():
             read_person(who, mine)
             who["removed"] = mine.get("removed") is True
             who["given"] = mine.get("given") is not False
+            who["edits"] = read_edits(mine.get("edits"))
         if saved.get("WaitMinutes") in (1, 2, 3):
             options["WaitMinutes"] = saved["WaitMinutes"]
         for group, parts in colors.items():
@@ -585,8 +593,15 @@ CLAMP_WALK = [
     CLAMP[:18] + ["....KKK.......KK....", "..............KKK..."]]
 
 
+def guess_mouth(front):
+    # ponytail: just below the middle of the drawing; right for the templates. Let people place it if theirs look off.
+    cells = [(x, y) for y, row in enumerate(front) for x, c in enumerate(row) if c != "."] or [(9, 0), (9, 19)]
+    top, bottom = cells[0][1], cells[-1][1]
+    head = [x for x, y in cells if y <= top + (bottom - top) // 2]  # so a tail doesn't pull it sideways
+    return max(1, min(N - 2, (min(head) + max(head)) // 2)), min(N - 2, top + round((bottom - top) * 0.5))
+
+
 class Pet:
-    has_art = True
     hop = False  # bounce while walking, for pets with a single side view
 
     def __init__(self, root, key, who, art, blink, blink_row, walk, start):
@@ -616,10 +631,38 @@ class Pet:
         self.step()
 
     def paint(self):
-        pal = palette(self.key)
-        self.img = {k: picture(self.root, rows, pal, self.px) for k, rows in self.art.items()}
+        """Every frame is the original art with the user's own squares over it, so blinking and walking carry on."""
+        edits, frames = self.who["edits"], {}
+        # ponytail: past a quarter of the squares it counts as a new drawing, and the old blink and steps would show through, so they stop.
+        self.redrawn = {v: sum(c != "" for r in g for c in r) > N * N // 4 for v, g in edits.items()}
+        self.hop = self.redrawn.get("side", False)
+        self.slot = {"front": self.over("open", "front"), "side": self.over("right0", "side")}
+        for k in ("open", "shut", "right0", "right1"):
+            view = "side" if k.startswith("right") else "front"
+            frames[k] = self.slot[view] if self.redrawn.get(view) else self.over(k, view)
+        for i in "01":
+            frames["left" + i] = [r[::-1] for r in frames["right" + i]]
+        same = {c: c for rows in frames.values() for r in rows for c in r}
+        self.img = {k: picture(self.root, rows, same, self.px) for k, rows in frames.items()}
         self.add_treats()
         self.pic.config(image=self.img["open"])
+
+    def original(self, frame):
+        pal = palette(self.key)
+        return [[pal.get(c, ".") for c in r] for r in self.art[frame]]
+
+    def over(self, frame, view):
+        rows, edits = self.original(frame), self.who["edits"].get(view)
+        return [[e or c for c, e in zip(r, er)] for r, er in zip(rows, edits)] if edits else rows
+
+    def save_drawing(self):
+        """Keep only the squares that differ from the original."""
+        self.who["edits"] = {v: g for v, frame in (("front", "open"), ("side", "right0")) for g in
+                             [[[c if c != o else "" for c, o in zip(r, orig)] for r, orig in zip(self.slot[v], self.original(frame))]] if any(c for r in g for c in r)}
+        save_settings()
+
+    @property
+    def has_art(self): return drawn(self.slot["front"])
 
     @property
     def name(self): return self.who["name"]
@@ -634,9 +677,7 @@ class Pet:
 
     def design(self):
         """This pet as a drawn pet's slot, to export."""
-        pal = palette(self.key)
-        front, side = ([[pal.get(c, ".") for c in r] for r in self.art[k]] for k in ("open", "right0"))
-        return {**new_slot(self.name), **{k: self.who[k] for k in ("personality", "phrases", "squeak", "bubble")}, "front": front, "side": side}
+        return {**new_slot(self.name), **{k: self.who[k] for k in ("personality", "phrases", "squeak", "bubble")}, **self.slot}
 
     def tune(self): self.squeak = make_squeak(self.key, PITCH[self.who["squeak"]])
 
@@ -652,7 +693,7 @@ class Pet:
         self.treat_until = time.time() + 5
         self.say(random.choice(["Crunchy. Thank you.", "For me? Best day."]))
 
-    def mouth(self): return (9, 11) if self.key == "Fern" else (9, 12)
+    def mouth(self): return guess_mouth(self.slot["front"]) if self.redrawn.get("front") else (9, 11) if self.key == "Fern" else (9, 12)
 
     def add_treats(self):
         """Front views with a tiny cupcake at the mouth: three pink squares over a brown one."""
@@ -835,6 +876,7 @@ class Custom(Pet):
     def has_art(self): return drawn(self.slot["front"])
 
     def save(self): save_slots()
+    def save_drawing(self): save_slots()
 
     def forget(self):
         slots.remove(self.slot)
@@ -845,12 +887,7 @@ class Custom(Pet):
         cells = [c for row in self.slot["front"] for c in row if c != "." and 0.03 < brightness(c) < 0.9]
         return max(set(cells), key=cells.count) if cells else DEFAULTS["Fern"]["Fur"]
 
-    def mouth(self):
-        # ponytail: a guess, just below the middle of the drawing; right for the templates. Let people place it if theirs look off.
-        cells = [(x, y) for y, row in enumerate(self.slot["front"]) for x, c in enumerate(row) if c != "."] or [(9, 0), (9, 19)]
-        xs, top, bottom = [x for x, _ in cells], cells[0][1], cells[-1][1]
-        body = [x for x, y in cells if y <= top + (bottom - top) // 2] or xs  # the head, so a tail doesn't pull it sideways
-        return max(1, min(N - 2, (min(body) + max(body)) // 2)), min(N - 2, top + round((bottom - top) * 0.5))
+    def mouth(self): return guess_mouth(self.slot["front"])
 
     def paint(self):
         front = self.slot["front"]
@@ -1092,7 +1129,7 @@ def ensure_someone(root, everyone):
     """Somebody visible has to stay, to ask questions and hold the menu."""
     if all(p.hidden for p in everyone):
         pet = next((p for p in everyone if p.has_art), None) or (
-            add_built_in(root, everyone, "Fern") if people["Fern"]["given"] else add_braid(root, everyone))
+            add_built_in(root, everyone, "Fern") if people["Fern"]["given"] and all(p.key != "Fern" for p in everyone) else add_braid(root, everyone))
         if pet.hidden:
             pet.show()
 
@@ -1753,14 +1790,13 @@ def open_phrases(parent, pet):
 
 
 class Editor:
-    """Edit one pet. Drawn pets get the pixel tools, and every stroke saves itself.
-    Built-in pets show the same screen with their named colours; their shape is locked."""
+    """Edit one pet. Every stroke saves itself. Built-in pets also have their named colours and a way back to the original."""
     def __init__(self, w, pet, new=False, welcome=False):
         from tkinter import ttk
         self.w, self.pet, self.color, self.last = w, pet, "#262230", None
         self.new, self.moving = new, None
         self.mine = isinstance(pet, Custom)
-        self.steps = []
+        self.steps, self.vanished = [], False
         f = page(w)
         self.look = self.art()
         f.bind("<Destroy>", lambda e: self.leave() if e.widget is f else None)
@@ -1785,50 +1821,52 @@ class Editor:
             c = self.canvas[view] = tk.Canvas(views, width=N * s, height=N * s, highlightthickness=0, cursor="arrow")
             c.grid(row=1, column=col, padx=4)
             self.items[view] = [[c.create_rectangle(x * s, y * s, x * s + s, y * s + s, outline="#d4d4d4") for x in range(N)] for y in range(N)]
-            if self.mine:
-                c.create_rectangle(0, 0, 0, 0, outline="#e0208c", width=2, tags="hover", state="hidden")  # the square the pointer's tip is on
-                c.bind("<Button-1>", lambda e, v=view: self.press(v, e.x, e.y))
-                c.bind("<B1-Motion>", lambda e, v=view: (self.hover(v, e.x, e.y), self.drag(v, e.x, e.y)))
-                c.bind("<Motion>", lambda e, v=view: self.hover(v, e.x, e.y))
-                c.bind("<Leave>", lambda e, c=c: c.itemconfig("hover", state="hidden"))
-                c.bind("<ButtonRelease-1>", lambda e: self.commit())
+            c.create_rectangle(0, 0, 0, 0, outline="#e0208c", width=2, tags="hover", state="hidden")  # the square the pointer's tip is on
+            c.bind("<Button-1>", lambda e, v=view: self.press(v, e.x, e.y))
+            c.bind("<B1-Motion>", lambda e, v=view: (self.hover(v, e.x, e.y), self.drag(v, e.x, e.y)))
+            c.bind("<Motion>", lambda e, v=view: self.hover(v, e.x, e.y))
+            c.bind("<Leave>", lambda e, c=c: c.itemconfig("hover", state="hidden"))
+            c.bind("<ButtonRelease-1>", lambda e: self.commit())
 
         self.picker = Picker(views)
         self.picker.frame.grid(row=0, column=2, rowspan=2, sticky="n", padx=(10, 0))
 
-        if self.mine:
-            self.icons = {t: icon(f, t) for t in ICONS}
-            tools = tk.Frame(f); tools.pack(fill="x")
-            self.tool = tk.StringVar(f, "Draw")
-            for t in ("Draw", "Erase", "Fill"):
-                tk.Radiobutton(tools, text=t, value=t, variable=self.tool, indicatoron=False, font=FONT, padx=8,
-                               image=self.icons.get(t, ""), compound="left", command=self.aim).pack(side="left", padx=(0, 4), fill="y")
-            tk.Button(tools, text="Undo", command=self.undo, font=FONT, padx=6, image=self.icons["Undo"], compound="left").pack(side="left", padx=(8, 0), fill="y")
-            clear = tk.Button(tools, text="Clear", font=FONT, padx=6)
-            twice(clear, lambda: self.replace(blank(), blank()), self.anything)
-            clear.pack(side="left", padx=4, fill="y")
+        self.icons = {t: icon(f, t) for t in ICONS}
+        tools = tk.Frame(f); tools.pack(fill="x")
+        self.tool = tk.StringVar(f, "Draw")
+        for t in ("Draw", "Erase", "Fill"):
+            tk.Radiobutton(tools, text=t, value=t, variable=self.tool, indicatoron=False, font=FONT, padx=8,
+                           image=self.icons.get(t, ""), compound="left", command=self.aim).pack(side="left", padx=(0, 4), fill="y")
+        tk.Button(tools, text="Undo", command=self.undo, font=FONT, padx=6, image=self.icons["Undo"], compound="left").pack(side="left", padx=(8, 0), fill="y")
+        clear = tk.Button(tools, text="Clear", font=FONT, padx=6)
+        twice(clear, lambda: self.replace(blank(), blank()), self.anything)
+        clear.pack(side="left", padx=4, fill="y")
 
-            paint = tk.Frame(f); paint.pack(fill="x", pady=(8, 0))
-            tk.Label(paint, text="Color:", font=FONT).pack(side="left")
-            self.swatch = swatch(paint, self.color, self.aim)
-            self.swatch.pack(side="left", padx=(3, 8))
-            self.used = tk.Frame(paint); self.used.pack(side="left")  # colours already in the drawing
-            tk.Button(paint, text="Change this color everywhere", command=self.recolor, font=("Segoe UI", 8)).pack(side="right")
+        paint = tk.Frame(f); paint.pack(fill="x", pady=(8, 0))
+        tk.Label(paint, text="Color:", font=FONT).pack(side="left")
+        self.swatch = swatch(paint, self.color, self.aim)
+        self.swatch.pack(side="left", padx=(3, 8))
+        self.used = tk.Frame(paint); self.used.pack(side="left")  # colours already in the drawing
+        tk.Button(paint, text="Change this color everywhere", command=self.recolor, font=("Segoe UI", 8)).pack(side="right")
 
-            fill = tk.Frame(f); fill.pack(fill="x", pady=(8, 0))
-            tk.Label(fill, text="Start from an outline:", font=FONT).pack(side="left")
-            self.template = ttk.Combobox(fill, values=list(TEMPLATES), state="readonly", width=8, font=FONT)
-            self.template.set("Cat")
-            self.template.pack(side="left", padx=6)
-            use = tk.Button(fill, text="Use outline", font=FONT, padx=6)
-            twice(use, self.outline, self.anything)
-            use.pack(side="left")
-            self.aim()
-        else:
-            row = tk.Frame(f); row.pack(fill="x")
-            aim = part_colors(row, colors[pet.key], DEFAULTS[pet.key], lambda: (save_settings(), pet.paint(), self.refresh()), self.picker)
-            aim(next(iter(colors[pet.key])))
-            tk.Label(f, text=f"{pet.name}'s shape is locked. To draw on a copy, export {pet.name} and import the file.", font=("Segoe UI", 9)).pack(anchor="w", pady=(8, 0))
+        fill = tk.Frame(f); fill.pack(fill="x", pady=(8, 0))
+        tk.Label(fill, text="Start from an outline:", font=FONT).pack(side="left")
+        self.template = ttk.Combobox(fill, values=list(TEMPLATES), state="readonly", width=8, font=FONT)
+        self.template.set("Cat")
+        self.template.pack(side="left", padx=6)
+        use = tk.Button(fill, text="Use outline", font=FONT, padx=6)
+        twice(use, self.outline, self.anything)
+        use.pack(side="left")
+        self.aim()
+        if not self.mine:
+            back = tk.Button(fill, text=f"Original {pet.key}", font=FONT, padx=6)
+            twice(back, lambda: self.replace(pet.original("open"), pet.original("right0")), lambda: bool(pet.who["edits"]))
+            back.pack(side="left", padx=(6, 0))
+            row = tk.Frame(f); row.pack(fill="x", pady=(8, 0))
+            def recolored():
+                self.steps.clear()  # they hold the old colours
+                save_settings(); pet.paint(); self.look = self.art(); self.refresh()
+            part_colors(row, colors[pet.key], DEFAULTS[pet.key], recolored, self.picker)
         row = tk.Frame(f); row.pack(fill="x", pady=(10, 0))
         tk.Label(row, text="Speech bubble:", font=FONT).pack(side="left")
         bubble = bubble_colors(pet.who)
@@ -1862,21 +1900,23 @@ class Editor:
             self.pet.show()
         show_pets(self.w)
 
-    def art(self): return {v: [r[:] for r in self.pet.slot[v]] for v in ("front", "side")} if self.mine else None
+    def art(self): return {v: [r[:] for r in self.pet.slot[v]] for v in ("front", "side")}
 
     def leave(self):
-        """Leaving with the only pet cleared: give it back its last look."""
-        if self.mine and not self.pet.has_art and not self.pet.hidden and any(p is self.pet for p in self.pet.all):
+        """Leaving with the front cleared: the pet gets its last look back. Deleting is what the X in My pets is for."""
+        if not self.pet.has_art and drawn(self.look["front"]) and any(p is self.pet for p in self.pet.all):
             self.pet.slot.update(self.look)
-            save_slots()
+            self.pet.save_drawing()
+            try:
+                self.pet.paint()
+                if self.vanished:
+                    self.pet.show()
+            except tk.TclError:
+                pass  # DeskPets itself is closing
 
     def anything(self): return any(drawn(self.pet.slot[v]) for v in ("front", "side"))
 
-    def grid(self, view):
-        if self.mine:
-            return self.pet.slot[view]
-        pal = palette(self.pet.key)
-        return [[pal.get(c, ".") for c in row] for row in self.pet.art["open" if view == "front" else "right0"]]
+    def grid(self, view): return self.pet.slot[view]
 
     def refresh(self):
         for view, items in self.items.items():
@@ -1892,12 +1932,11 @@ class Editor:
         """Update the Show box and the used colours."""
         self.shown.set(not self.pet.hidden)
         self.show_box.config(state="normal" if self.pet.has_art else "disabled")
-        if self.mine:
-            for b in self.used.winfo_children():
-                b.destroy()
-            cells = [c for v in self.items for row in self.grid(v) for c in row if c != "."]
-            for c in sorted(set(cells), key=cells.count, reverse=True)[:10]:
-                swatch(self.used, c, lambda c=c: self.use(c), 2).pack(side="left", padx=1)
+        for b in self.used.winfo_children():
+            b.destroy()
+        cells = [c for v in self.items for row in self.grid(v) for c in row if c != "."]
+        for c in sorted(set(cells), key=cells.count, reverse=True)[:10]:
+            swatch(self.used, c, lambda c=c: self.use(c), 2).pack(side="left", padx=1)
         theme()
 
     def toggle(self):
@@ -2001,13 +2040,16 @@ class Editor:
 
     def commit(self):
         self.last = None
-        others = people["Fern"]["given"] or any(p.has_art for p in self.pet.all)
-        if self.pet.has_art or others:
-            save_slots()
+        if any(p.has_art for p in self.pet.all):
+            self.pet.save_drawing()
             self.pet.paint()
             if self.pet.has_art:
                 self.look = self.art()
-            if not self.pet.hidden and not self.pet.has_art:
+                if self.vanished:
+                    self.vanished = False
+                    self.pet.show()
+            elif not self.pet.hidden:
+                self.vanished = True
                 self.pet.hide()  # nothing left to show
         # else: the only pet was cleared. Its last look stays on the desktop and in the file until something new is drawn.
         self.after_change()

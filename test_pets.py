@@ -185,12 +185,26 @@ ed.tool.set("Erase"); ed.press("front", 2 * c + 1, 1); ed.commit(); assert pet.s
 button(mw, "Show on desktop").invoke(); assert not pet.hidden
 pet.close(); pet.pause, pet.target, x = 0, pet.x - 200, pet.x; wait(lambda: pet.x < x - 60)
 
-# built-in pets: same screen, colours only
-pets.Editor(mw, fern); assert not mw.editor.canvas["front"].bind("<Button-1>")
+# built-in pets: the same tools, over the original art
+def frames(p): return {k: i.tk.call(i, "data") for k, i in p.img.items()}
+fern.paint(); first = frames(fern); pets.Editor(mw, fern); ed = mw.editor; assert frames(fern) == first and fern.who["edits"] == {}
+ed.use("#ff0000"); ed.press("front", 9 * c + 1, 5 * c + 1); ed.commit()  # one square on the forehead
+now = frames(fern); assert all((now[k] != first[k]) == (k in ("open", "shut", "treat open", "treat shut")) for k in now) and now["open"] != now["shut"]  # still blinks
+assert sum(q != "" for r in fern.who["edits"]["front"] for q in r) == 1 and "side" not in fern.who["edits"]
+ed.press("side", 1, 1); ed.commit(); now = frames(fern); assert now["right0"] != now["right1"] != first["right1"]  # still steps
+kept = json.dumps(fern.who["edits"]); fern.who["edits"] = {}; pets.load_settings(); assert json.dumps(fern.who["edits"]) == kept
+for bad in (5, {"front": 1}, {"front": [["red"] * 20] * 20}, {"front": [[1] * 20] * 20}, {"side": [[""] * 20] * 3}): assert pets.read_edits(bad) == {}
+fern.paint(); ed.refresh(); snap(mw, "shot-fern-drawn.png"); confirm("Original Fern"); assert fern.who["edits"] == {} and frames(fern) == first
+ed.template.set("Puppy"); confirm("Use outline"); assert fern.hop and fern.img["open"] is not None and frames(fern)["shut"] == frames(fern)["open"]
+ed.undo(); assert fern.who["edits"] == {} and not fern.hop and frames(fern) == first
+confirm("Clear"); assert fern.hidden; ed.undo(); assert not fern.hidden and frames(fern) == first
+confirm("Clear"); pets.show_pets(mw); assert not fern.hidden and frames(fern) == first  # leaving a cleared pet gives it back
+pets.Editor(mw, clamp); mw.editor.press("front", 9 * c + 1, 9 * c + 1); mw.editor.commit(); assert clamp.who["edits"]; mw.editor.undo(); assert clamp.who["edits"] == {}
+pets.Editor(mw, fern)
 snap(mw, "shot-fern-edit.png")
-def swatch(c): return next(b for b in widgets(mw) if getattr(b, "keep", 0) and b.winfo_class() == "Button" and b["bg"] == c)
+def swatch(c): return next(b for b in widgets(mw) if getattr(b, "keep", 0) and b.winfo_class() == "Button" and b["bg"] == c and b.master is not mw.editor.used)
 swatch(pets.DEFAULTS["Fern"]["Fur"]).invoke(); pick("#2040a0"); assert mw["bg"] == "#2040a0" and mw.editor.grid("front")[5][5] == "#2040a0"
-button(mw, "Reset").invoke(); assert pets.colors["Fern"] == pets.DEFAULTS["Fern"] and mw["bg"] == "#a86038"
+button(mw, "Reset").invoke(); assert fern.who["edits"] == {} and pets.colors["Fern"] == pets.DEFAULTS["Fern"] and mw["bg"] == "#a86038"
 
 # each pet has its own bubble colours
 yellow = pets.DEFAULTS["Bubble"]["Background"]
