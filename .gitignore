@@ -1,0 +1,5 @@
+# personal: your drawings, settings and shortcut
+my_pets.json*
+settings.json*
+*.lnk
+__pycache__/
