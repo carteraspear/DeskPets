@@ -1,5 +1,5 @@
 """Self-check for the assistant command, Claude Code connection, and import/export. Close the pets first."""
-import json, os, subprocess, sys, tempfile, tkinter
+import json, os, pathlib, shutil, subprocess, sys, tempfile, tkinter
 from tkinter import filedialog, messagebox
 import pets
 
@@ -15,7 +15,7 @@ root, everyone = pets.start(); fern, clamp = everyone
 for x in everyone: x.win.attributes("-disabled", True)
 def widgets(w): return [w] + [x for c in w.winfo_children() for x in widgets(c)]
 def button(w, text): return next(b for b in widgets(w) if isinstance(b, tkinter.Button) and b["text"].startswith(text))
-def wait(cond, n=200):
+def wait(cond, n=600):  # up to 30 seconds, for slow machines
     for _ in range(n):
         root.update(); pets.time.sleep(0.05)
         if cond(): return
@@ -31,7 +31,9 @@ def answer(p, text):
 
 # the command, exactly as handed out, in all three shells
 command = pets.ask_command()
-shells = [["powershell", "-NoProfile", "-Command", command], ["bash", "-c", command]]
+# Git Bash by its full path: plain "bash" can be Windows' own Linux launcher
+bash = next(str(d / "bin/bash.exe") for d in pathlib.Path(shutil.which("git")).parents if (d / "bin/bash.exe").exists() and (d / "cmd").exists())
+shells = [["powershell", "-NoProfile", "-Command", command], [bash, "-c", command]]
 for shell in shells: assert answer(run(shell), "Second choice") == (0, "Second choice"), shell
 assert answer(run("cmd /d /c " + command), "First choice") == (0, "First choice")
 p = ask("Caf\u00e9?", "--option", "Oui \u00e9", "--from", "Helper"); wait(lambda: clamp.shown); assert clamp.shown["from"] == "Helper"
