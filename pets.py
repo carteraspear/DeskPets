@@ -9,6 +9,8 @@ from ctypes import wintypes
 from multiprocessing.connection import Client, Listener
 
 PIPE = r"\\.\pipe\DeskPets-" + getpass.getuser()
+FROZEN = getattr(sys, "frozen", False)  # running as the packaged DeskPets.exe
+HERE = os.path.expandvars(r"%APPDATA%\DeskPets") if FROZEN else os.path.dirname(os.path.abspath(__file__))  # settings and drawings
 KEY = "#ff00ff"  # transparent colour
 
 
@@ -172,7 +174,7 @@ people = {
 
 
 # ---- settings ----
-SETTINGS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "settings.json")
+SETTINGS = os.path.join(HERE, "settings.json")
 DEFAULTS = {
     "Clamp": {"Body": "#22a09c", "Tie": "#f48c36", "Wires": "#96a0b0"},
     "Fern": {"Fur": "#a86038", "Tummy and spots": "#fae8cc", "Wings": "#8cb868", "Wing spots": "#f8d460"},
@@ -263,7 +265,7 @@ def picture(root, rows, pal, zoom):
 
 
 # ---- pets the user draws ----
-MY_PETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "my_pets.json")
+MY_PETS = os.path.join(HERE, "my_pets.json")
 N = 20  # sprites are N x N; a drawing is N rows of N cells, each "." or "#rrggbb"
 
 
@@ -913,7 +915,7 @@ def ensure_someone(root, everyone):
 
 
 STARTUP = os.path.expandvars(r"%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\DeskPets.lnk")
-SHORTCUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "DeskPets.lnk")
+SHORTCUT = os.path.join(HERE, "DeskPets.lnk")
 FONT, BOLD, CREAM = ("Segoe UI", 10), ("Segoe UI", 10, "bold"), "#fffdf0"
 open_windows = {}
 
@@ -962,6 +964,17 @@ def theme():
             ctypes.windll.dwmapi.DwmSetWindowAttribute(wintypes.HWND(int(w.wm_frame(), 16)), attribute, ctypes.byref(v), 4)
 
 
+def make_shortcut(path):
+    """Write a Windows shortcut that starts the pets."""
+    target, args = (sys.executable, "") if FROZEN else (os.path.join(os.path.dirname(sys.executable), "pythonw.exe"), f'"{os.path.abspath(__file__)}"')
+    script = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:DP_PATH); $s.TargetPath = $env:DP_TARGET; "
+              "$s.Arguments = $env:DP_ARGS; $s.Save()")
+    subprocess.run(["powershell", "-NoProfile", "-Command", script], env={**os.environ, "DP_PATH": path, "DP_TARGET": target, "DP_ARGS": args},
+                   creationflags=subprocess.CREATE_NO_WINDOW, stdin=subprocess.DEVNULL, timeout=30)
+    if not os.path.exists(path):
+        raise OSError("The shortcut could not be created.")
+
+
 def swatch(parent, color, command, width=5):
     b = tk.Button(parent, width=width, relief="solid", bd=1, bg=color, activebackground=color, command=command)
     b.keep = True
@@ -977,9 +990,16 @@ def ask_color(parent, color, title):
 CLAUDE = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "settings.json")
 
 
-def python_exe(): return os.path.join(os.path.dirname(sys.executable), "python.exe").replace("\\", "/")
-def this_file(): return os.path.abspath(__file__).replace("\\", "/")
-def is_ours(entry): return "pets.py" in json.dumps(entry) and "--hook" in json.dumps(entry)
+def helper():
+    """The command, as a list, that relays questions: a console program, so assistants can read its answer."""
+    folder = os.path.dirname(sys.executable)
+    parts = [os.path.join(folder, "DeskPets-ask.exe")] if FROZEN else [os.path.join(folder, "python.exe"), os.path.abspath(__file__)]
+    return [p.replace("\\", "/") for p in parts]
+
+
+def is_ours(entry):
+    text = json.dumps(entry)
+    return "--hook" in text and ("pets.py" in text or "DeskPets-ask" in text)
 
 
 def read_claude():
@@ -1005,7 +1025,7 @@ def connect_claude(on):
     for event in ("PreToolUse", "Stop"):
         entries = [e for e in hooks.get(event, []) if not is_ours(e)]
         if on:
-            hook_ = {"type": "command", "command": python_exe(), "args": [this_file(), "--hook"], "timeout": 200,
+            hook_ = {"type": "command", "command": helper()[0], "args": helper()[1:] + ["--hook"], "timeout": 200,
                      "statusMessage": "Asking through your desktop pet"}
             entries.append({**({"matcher": "AskUserQuestion"} if event == "PreToolUse" else {}), "hooks": [hook_]})
         hooks[event] = entries
@@ -1022,9 +1042,11 @@ def connect_claude(on):
 
 
 def ask_command():
-    """Works unchanged in PowerShell, Command Prompt and Bash, unless Python's own path has a space."""
-    exe = python_exe()
-    return f'{exe if " " not in exe else "python"} "{this_file()}" --ask "Your question?" --option "First choice" --option "Second choice"'
+    """Works unchanged in PowerShell, Command Prompt and Bash, unless the program's path has a space."""
+    exe, *rest = helper()
+    if " " in exe:
+        exe = "python" if rest else f'& "{exe}"'  # "&" is PowerShell's way to run a quoted path
+    return " ".join([exe] + [f'"{r}"' for r in rest] + ['--ask "Your question?" --option "First choice" --option "Second choice"'])
 
 
 def instructions():
@@ -1068,13 +1090,74 @@ def open_connect(root, pets):
     text.pack(pady=6)
     def copy(t): w.clipboard_clear(); w.clipboard_append(t)
     def try_it():
-        subprocess.Popen([python_exe(), this_file(), "--ask", "Can you see me okay?", "--option", "Yes", "--option", "No", "--from", "Test"],
+        subprocess.Popen(helper() + ["--ask", "Can you see me okay?", "--option", "Yes", "--option", "No", "--from", "Test"],
                          creationflags=subprocess.CREATE_NO_WINDOW, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for label, command in (("Copy instructions", lambda: copy(instructions())), ("Copy command only", lambda: copy(ask_command())), ("Try it", try_it)):
         tk.Button(w, text=label, command=command, font=FONT, padx=6).pack(side="left", padx=(0, 6))
     tk.Button(w, text="Done", command=w.destroy, padx=14).pack(side="right")
     theme()
     w.focus_force()
+
+
+# ---- uninstall ----
+def program_files():
+    """The program's own files, by name, so nothing else in the folder is ever touched."""
+    folder = os.path.dirname(sys.executable if FROZEN else os.path.abspath(__file__))
+    if not FROZEN and os.path.exists(os.path.join(folder, ".git")):
+        return folder, []  # a code project: its history isn't ours to delete
+    names = ["DeskPets.exe", "DeskPets-ask.exe", "_internal"] if FROZEN else [
+        "pets.py", "test_pets.py", "test_share.py", "test_exe.py", "test_uninstall.py", "DeskPets.spec", "README.md", ".gitignore", "__pycache__"]
+    return folder, [p for p in (os.path.join(folder, n) for n in names) if os.path.exists(p)]
+
+
+def data_files():
+    """Settings, drawings, shortcuts and sounds."""
+    temp = tempfile.gettempdir()
+    desktop = os.path.join(os.path.expanduser("~"), "Desktop", "DeskPets.lnk")
+    return [SETTINGS, MY_PETS, MY_PETS + ".tmp", MY_PETS + ".unreadable", SHORTCUT, STARTUP, desktop] + [
+        os.path.join(temp, n) for n in os.listdir(temp) if re.fullmatch(r"deskpets-(Clamp|Fern|mine\d+)\.wav", n)]
+
+
+def uninstall():
+    """Remove everything. Returns what could not be removed; program files go once the pets have closed."""
+    left = []
+    try:
+        if claude_connected():
+            connect_claude(False)
+        data = data_files() + [CLAUDE + ".deskpets-backup"]
+    except (OSError, ValueError, TypeError, AttributeError):
+        left.append("the connection in Claude Code's settings")
+        data = data_files()
+    winsound.PlaySound(None, 0)  # let go of the sound file
+    for path in data:
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            left.append(path)
+    folder, files = program_files()
+    # A running program can't delete itself, so a small helper waits for it to close. Folders go only when empty.
+    script = ("Wait-Process -Id $env:DP_PID -Timeout 60 -ErrorAction SilentlyContinue; Start-Sleep 1; "
+              "foreach ($p in ($env:DP_FILES -split '\\|')) { if ($p) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue } }; "
+              "foreach ($d in ($env:DP_FOLDERS -split '\\|')) { if ((Test-Path -LiteralPath $d) -and -not (Get-ChildItem -LiteralPath $d -Force)) { Remove-Item -LiteralPath $d -Force } }")
+    subprocess.Popen(["powershell", "-NoProfile", "-Command", script], cwd=os.environ.get("SystemRoot", "C:\\"),
+                     env={**os.environ, "DP_PID": str(os.getpid()), "DP_FILES": "|".join(files), "DP_FOLDERS": "|".join({folder, HERE})},
+                     creationflags=subprocess.CREATE_NO_WINDOW, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return left
+
+
+def ask_uninstall(root, w):
+    from tkinter import messagebox
+    folder, files = program_files()
+    text = ("Remove DeskPets from this PC?\n\nThis deletes your settings, every pet you drew, the shortcuts and the Claude Code connection. "
+            + (f"The program in {folder} is deleted too." if files else f"The program folder {folder} stays, because it is a Git code project.")
+            + "\n\nThis can't be undone. Pets you exported are kept, so export any you want to save first.")
+    if messagebox.askyesno("Uninstall DeskPets", text, parent=w, icon="warning", default="no"):
+        left = uninstall()
+        if left:
+            messagebox.showwarning("Uninstall DeskPets", "These could not be removed:\n" + "\n".join(left), parent=w)
+        root.destroy()
 
 
 def open_settings(root, pets):
@@ -1093,10 +1176,10 @@ def open_settings(root, pets):
     def startup(v):
         try:
             if v.get():
-                shutil.copy2(SHORTCUT, STARTUP)
+                shutil.copy2(SHORTCUT, STARTUP) if os.path.exists(SHORTCUT) else make_shortcut(STARTUP)
             elif os.path.exists(STARTUP):
                 os.remove(STARTUP)
-        except OSError as e:
+        except (OSError, subprocess.SubprocessError) as e:
             v.set(os.path.exists(STARTUP))
             messagebox.showerror("DeskPets", f"Windows would not change the startup shortcut.\n{e}", parent=w)
     check("Start with Windows", os.path.exists(STARTUP), startup)
@@ -1108,7 +1191,9 @@ def open_settings(root, pets):
     for m in (1, 2, 3):  # the hook in Claude Code's settings stops at 200 seconds
         tk.Radiobutton(row, text=str(m), value=m, variable=wait, font=FONT, command=lambda: option("WaitMinutes")(wait)).pack(side="left")
     tk.Button(w, text="Connect an AI assistant", command=lambda: open_connect(root, pets), font=FONT, padx=8).pack(anchor="w", pady=(10, 0))
-    tk.Button(w, text="Done", command=w.destroy, padx=14).pack(anchor="e", pady=(10, 0))
+    row = tk.Frame(w); row.pack(fill="x", pady=(14, 0))
+    tk.Button(row, text="Uninstall DeskPets", command=lambda: ask_uninstall(root, w), font=("Segoe UI", 8)).pack(side="left")
+    tk.Button(row, text="Done", command=w.destroy, padx=14).pack(side="right")
     theme()
     w.focus_force()
 
@@ -1464,6 +1549,7 @@ def start():
     ctypes.windll.shcore.SetProcessDpiAwareness(1)
     root = tk.Tk()
     root.withdraw()
+    os.makedirs(HERE, exist_ok=True)
     load_settings()
     load_slots()
     everyone = []

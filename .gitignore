@@ -3,3 +3,5 @@ my_pets.json*
 settings.json*
 *.lnk
 __pycache__/
+build/
+dist/

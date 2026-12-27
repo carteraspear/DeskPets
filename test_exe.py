@@ -1,0 +1,40 @@
+"""Self-check for the packaged programs in dist/DeskPets. Close the pets first."""
+import json, os, subprocess, tempfile, time
+from multiprocessing.connection import Client, Listener
+import pets
+
+folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dist", "DeskPets")
+env = {**os.environ, "APPDATA": tempfile.mkdtemp()}
+def ask(*args, **k):
+    return subprocess.Popen([os.path.join(folder, "DeskPets-ask.exe"), *args], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **k)
+
+p = ask("--ask", "Anyone?"); assert p.communicate(timeout=30)[0] == b"" and p.returncode == 1  # pets closed
+
+# the relay, answered by a stand-in for the pets
+def reply(p, text, stdin=None):
+    if stdin: p.stdin.write(stdin); p.stdin.close(); p.stdin = None
+    with srv.accept() as c:
+        q = json.loads(c.recv_bytes())["input"]["questions"][0]["question"]
+        c.send_bytes(json.dumps({q: text}).encode())
+        out = p.communicate(timeout=30)[0]
+    return out
+with Listener(pets.PIPE, "AF_PIPE") as srv:
+    assert reply(ask("--ask", "Lunch?", "--option", "Yes"), "Oui \u00e9").decode().strip() == "Oui \u00e9"
+    out = json.loads(reply(ask("--hook"), "Yes", json.dumps({"hook_event_name": "Stop", "last_assistant_message": "Push it?"}).encode()))
+    assert out["decision"] == "block" and out["reason"].endswith("Yes")
+
+# the pets themselves: start, listen, take a question, stay up
+app = subprocess.Popen([os.path.join(folder, "DeskPets.exe")], env=env)
+try:
+    for _ in range(100):
+        time.sleep(0.2)
+        assert app.poll() is None, "DeskPets.exe closed by itself"
+        if os.path.basename(pets.PIPE) in os.listdir(r"\\.\pipe"): break
+    else: raise AssertionError("DeskPets.exe never started listening")
+    with Client(pets.PIPE, "AF_PIPE") as c:
+        c.send_bytes(json.dumps({"input": {"questions": [{"question": "Hi?", "options": []}]}, "stop": False, "from": "test"}).encode())
+        assert not c.poll(2)  # waiting for a person
+    time.sleep(1); assert app.poll() is None
+finally:
+    app.kill()
+print("ok")

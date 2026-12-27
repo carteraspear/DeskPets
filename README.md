@@ -12,10 +12,18 @@ pythonw %USERPROFILE%\DeskPets\pets.py
 
 Right-click a pet for its menu:
 
-- **Settings:** start with Windows, squeak, walk around, minutes to wait for an answer.
+- **Settings:** start with Windows, squeak, walk around, minutes to wait for an answer, connect an AI assistant, uninstall.
 - **My pets:** up to five pets. Create one from a template or from scratch, and change names, personalities, phrases, colors, speech bubbles and squeaks. **Export** saves a pet you drew as a `.deskpet` file to share, and **Import a pet** adds one from a file.
 
-"Start with Windows" copies a shortcut named `DeskPets.lnk` from this folder, so make one that runs `pythonw pets.py` first.
+## Build the .exe
+
+```
+pip install pyinstaller
+pyinstaller DeskPets.spec
+python test_exe.py
+```
+
+This makes `dist/DeskPets`, which runs without Python. It is not code-signed, so Windows may warn about it, and Smart App Control blocks it.
 
 ## Other AI assistants
 
@@ -51,4 +59,4 @@ The command uses Git Bash, which comes with Git for Windows.
 
 ## Test
 
-Close the pets, then run `python test_pets.py` and `python test_share.py`. Each opens real windows for a few seconds.
+Close the pets, then run `python test_pets.py` and `python test_share.py` and `python test_uninstall.py`. Each opens real windows for a few seconds.

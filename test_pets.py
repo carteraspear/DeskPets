@@ -98,6 +98,8 @@ pets.open_settings(root, clamp.all); sw = pets.open_windows["Settings"]; snap(sw
 button(sw, "Squeak when moved").invoke(); button(sw, "Walk around").invoke()
 button(sw, "Start with Windows").invoke(); assert os.path.exists(pets.STARTUP)
 button(sw, "Start with Windows").invoke(); assert not os.path.exists(pets.STARTUP)
+os.remove(pets.SHORTCUT); button(sw, "Start with Windows").invoke(); assert os.path.getsize(pets.STARTUP) > 200  # makes its own
+button(sw, "Start with Windows").invoke()
 next(b for b in widgets(sw) if isinstance(b, tkinter.Radiobutton) and b["text"] == "2").invoke()
 pets.options.update(Squeak=True, Walk=True, WaitMinutes=3); pets.load_settings()
 assert pets.options == {"Squeak": False, "Walk": False, "WaitMinutes": 2}
