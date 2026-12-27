@@ -6,11 +6,14 @@
 """
 import argparse, ctypes, getpass, itertools, json, math, os, queue, random, re, shutil, struct, subprocess, sys, tempfile, threading, time, wave, winsound
 from ctypes import wintypes
-from multiprocessing.connection import Client, Listener
+from multiprocessing import AuthenticationError
+from multiprocessing.connection import Client, Listener, answer_challenge, deliver_challenge
 
 PIPE = r"\\.\pipe\DeskPets-" + getpass.getuser()
 FROZEN = getattr(sys, "frozen", False)  # running as the packaged DeskPets.exe
 HERE = os.path.expandvars(r"%APPDATA%\DeskPets") if FROZEN else os.path.dirname(os.path.abspath(__file__))  # settings and drawings
+SECRET = os.path.join(HERE, "pipe.key")  # proves to each side of the pipe that the other belongs to this user
+POWERSHELL = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
 KEY = "#ff00ff"  # transparent colour
 
 
@@ -24,10 +27,28 @@ def find_question(msg):
     return para if len(para) <= 600 else "..." + para[-600:]
 
 
+def read_secret():
+    with open(SECRET, "rb") as f:
+        key = f.read()
+    if len(key) < 32:
+        raise ValueError("bad key")
+    return key
+
+
+def make_secret():
+    """The pets write the key once; the relay only ever reads it."""
+    try:
+        return read_secret()
+    except (OSError, ValueError):
+        with open(SECRET, "wb") as f:
+            f.write(os.urandom(32))
+        return read_secret()
+
+
 def relay(data, stop, who):
     """Show questions on the pets and return the answers, or None. Raises when the pets are not running."""
     load_settings()
-    with Client(PIPE, "AF_PIPE") as c:
+    with Client(PIPE, "AF_PIPE", authkey=read_secret()) as c:
         c.send_bytes(json.dumps({"input": data, "stop": stop, "from": who}).encode())
         if not c.poll(options["WaitMinutes"] * 60):  # then the assistant asks in its own app
             return None
@@ -47,7 +68,7 @@ def ask(args):
         return 1
     try:
         answers = relay({"questions": [{"question": q, "options": [{"label": o[:200]} for o in a.option[:6] if o.strip()]}]}, False, a.who[:40])
-    except (OSError, EOFError, ValueError):
+    except (OSError, EOFError, ValueError, AuthenticationError):
         answers = None
     if not answers:
         print("No answer from the desktop pets. Ask in the chat instead.", file=sys.stderr)
@@ -80,12 +101,27 @@ def hook(ev):
 
 
 # ---- pet side ----
-def serve(inbox):
+def checked(ask):
+    """The question reduced to the parts and types the bubble expects. Raises when it makes no sense."""
+    questions = []
+    for q in ask["input"]["questions"][:10]:
+        options = [{k: str(o[k])[:1000] for k in ("label", "description") if o.get(k)} for o in (q.get("options") or [])[:10]]
+        if not isinstance(q["question"], str) or not all("label" in o for o in options):
+            raise ValueError("bad question")
+        questions.append({"question": q["question"], "options": options, "multiSelect": q.get("multiSelect") is True})
+    if not questions:
+        raise ValueError("no questions")
+    return {"input": {"questions": questions}, "stop": ask["stop"] is True, "from": str(ask["from"])[:60]}
+
+
+def serve(inbox, secret):
     def talk(conn):
         ask = None
         try:
             with conn:
-                ask = json.loads(conn.recv_bytes())
+                deliver_challenge(conn, secret)
+                answer_challenge(conn, secret)
+                ask = checked(json.loads(conn.recv_bytes(1_000_000)))
                 ask.update(answers={}, done=threading.Event(), result=None)
                 inbox.put(("add", ask))
                 while not ask["done"].wait(0.3):
@@ -94,7 +130,7 @@ def serve(inbox):
                         return
                 conn.send_bytes(json.dumps(ask["result"]).encode())
                 conn.poll(2)  # let the hook read before closing
-        except (OSError, EOFError, ValueError):
+        except (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError, AuthenticationError):
             if ask:  # Windows reports a departed hook as a broken pipe
                 inbox.put(("drop", ask))
     with Listener(PIPE, "AF_PIPE") as srv:
@@ -189,7 +225,8 @@ PITCH = {"Low": 700, "High": 1100}
 
 def clean_lines(lines):
     """Non-empty phrases, without repeats, at a length a bubble can hold."""
-    return list(dict.fromkeys(l.strip()[:200] for l in lines if isinstance(l, str) and l.strip()))[:100]
+    lines = ("".join(c for c in l if c.isprintable()).strip()[:200] for l in lines if isinstance(l, str))
+    return list(dict.fromkeys(l for l in lines if l))[:100]
 
 
 def read_person(who, saved):
@@ -969,7 +1006,7 @@ def make_shortcut(path):
     target, args = (sys.executable, "") if FROZEN else (os.path.join(os.path.dirname(sys.executable), "pythonw.exe"), f'"{os.path.abspath(__file__)}"')
     script = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:DP_PATH); $s.TargetPath = $env:DP_TARGET; "
               "$s.Arguments = $env:DP_ARGS; $s.Save()")
-    subprocess.run(["powershell", "-NoProfile", "-Command", script], env={**os.environ, "DP_PATH": path, "DP_TARGET": target, "DP_ARGS": args},
+    subprocess.run([POWERSHELL, "-NoProfile", "-Command", script], env={**os.environ, "DP_PATH": path, "DP_TARGET": target, "DP_ARGS": args},
                    creationflags=subprocess.CREATE_NO_WINDOW, stdin=subprocess.DEVNULL, timeout=30)
     if not os.path.exists(path):
         raise OSError("The shortcut could not be created.")
@@ -1106,7 +1143,7 @@ def program_files():
     if not FROZEN and os.path.exists(os.path.join(folder, ".git")):
         return folder, []  # a code project: its history isn't ours to delete
     names = ["DeskPets.exe", "DeskPets-ask.exe", "_internal"] if FROZEN else [
-        "pets.py", "test_pets.py", "test_share.py", "test_exe.py", "test_uninstall.py", "DeskPets.spec", "README.md", ".gitignore", "__pycache__"]
+        "pets.py", "test_pets.py", "test_share.py", "test_exe.py", "test_uninstall.py", "test_security.py", "DeskPets.spec", "README.md", ".gitignore", "__pycache__"]
     return folder, [p for p in (os.path.join(folder, n) for n in names) if os.path.exists(p)]
 
 
@@ -1114,7 +1151,7 @@ def data_files():
     """Settings, drawings, shortcuts and sounds."""
     temp = tempfile.gettempdir()
     desktop = os.path.join(os.path.expanduser("~"), "Desktop", "DeskPets.lnk")
-    return [SETTINGS, MY_PETS, MY_PETS + ".tmp", MY_PETS + ".unreadable", SHORTCUT, STARTUP, desktop] + [
+    return [SECRET, SETTINGS, MY_PETS, MY_PETS + ".tmp", MY_PETS + ".unreadable", SHORTCUT, STARTUP, desktop] + [
         os.path.join(temp, n) for n in os.listdir(temp) if re.fullmatch(r"deskpets-(Clamp|Fern|mine\d+)\.wav", n)]
 
 
@@ -1141,7 +1178,7 @@ def uninstall():
     script = ("Wait-Process -Id $env:DP_PID -Timeout 60 -ErrorAction SilentlyContinue; Start-Sleep 1; "
               "foreach ($p in ($env:DP_FILES -split '\\|')) { if ($p) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue } }; "
               "foreach ($d in ($env:DP_FOLDERS -split '\\|')) { if ((Test-Path -LiteralPath $d) -and -not (Get-ChildItem -LiteralPath $d -Force)) { Remove-Item -LiteralPath $d -Force } }")
-    subprocess.Popen(["powershell", "-NoProfile", "-Command", script], cwd=os.environ.get("SystemRoot", "C:\\"),
+    subprocess.Popen([POWERSHELL, "-NoProfile", "-Command", script], cwd=os.environ.get("SystemRoot", "C:\\"),
                      env={**os.environ, "DP_PID": str(os.getpid()), "DP_FILES": "|".join(files), "DP_FOLDERS": "|".join({folder, HERE})},
                      creationflags=subprocess.CREATE_NO_WINDOW, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return left
@@ -1560,7 +1597,7 @@ def start():
         add_drawn(root, everyone, slot)
     ensure_someone(root, everyone)
     inbox = queue.Queue()
-    threading.Thread(target=serve, args=(inbox,), daemon=True).start()
+    threading.Thread(target=serve, args=(inbox, make_secret()), daemon=True).start()
     def pump():
         while not inbox.empty():
             what, ask = inbox.get()

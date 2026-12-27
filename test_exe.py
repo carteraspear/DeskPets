@@ -5,6 +5,8 @@ import pets
 
 folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dist", "DeskPets")
 env = {**os.environ, "APPDATA": tempfile.mkdtemp()}
+data = os.path.join(env["APPDATA"], "DeskPets"); os.makedirs(data); key = os.urandom(32)
+with open(os.path.join(data, "pipe.key"), "wb") as f: f.write(key)
 def ask(*args, **k):
     return subprocess.Popen([os.path.join(folder, "DeskPets-ask.exe"), *args], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **k)
 
@@ -18,7 +20,7 @@ def reply(p, text, stdin=None):
         c.send_bytes(json.dumps({q: text}).encode())
         out = p.communicate(timeout=30)[0]
     return out
-with Listener(pets.PIPE, "AF_PIPE") as srv:
+with Listener(pets.PIPE, "AF_PIPE", authkey=key) as srv:
     assert reply(ask("--ask", "Lunch?", "--option", "Yes"), "Oui \u00e9").decode().strip() == "Oui \u00e9"
     out = json.loads(reply(ask("--hook"), "Yes", json.dumps({"hook_event_name": "Stop", "last_assistant_message": "Push it?"}).encode()))
     assert out["decision"] == "block" and out["reason"].endswith("Yes")
@@ -31,7 +33,7 @@ try:
         assert app.poll() is None, "DeskPets.exe closed by itself"
         if os.path.basename(pets.PIPE) in os.listdir(r"\\.\pipe"): break
     else: raise AssertionError("DeskPets.exe never started listening")
-    with Client(pets.PIPE, "AF_PIPE") as c:
+    with Client(pets.PIPE, "AF_PIPE", authkey=key) as c:
         c.send_bytes(json.dumps({"input": {"questions": [{"question": "Hi?", "options": []}]}, "stop": False, "from": "test"}).encode())
         assert not c.poll(2)  # waiting for a person
     time.sleep(1); assert app.poll() is None
