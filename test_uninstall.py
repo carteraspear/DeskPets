@@ -24,7 +24,7 @@ b.invoke(); assert json.load(open(pets.CLAUDE)) == {"theme": "dark"}
 def run(git):
     home = os.path.realpath(tempfile.mkdtemp()); app = os.path.join(home, "Desk Pets"); os.makedirs(app); os.makedirs(os.path.join(home, "Temp"))
     for n in os.listdir(here):
-        if n.endswith((".py", ".md", ".spec")) or n == ".gitignore": shutil.copy2(os.path.join(here, n), app)
+        if n.endswith((".py", ".md", ".spec")) or n in (".gitignore", "LICENSE"): shutil.copy2(os.path.join(here, n), app)
     if git: os.makedirs(os.path.join(app, ".git"))
     keep = os.path.join(app, "my thesis.txt"); open(keep, "w").close()
     env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}

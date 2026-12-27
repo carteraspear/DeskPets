@@ -95,3 +95,7 @@ python test_exe.py
 ```
 
 This makes `dist/DeskPets`. Pushing a tag such as `v1.0` makes GitHub do all of the above and publish the release.
+
+## License
+
+[MIT](LICENSE). You can use, change and share it, as long as you keep the copyright notice.

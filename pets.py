@@ -1143,7 +1143,7 @@ def program_files():
     if not FROZEN and os.path.exists(os.path.join(folder, ".git")):
         return folder, []  # a code project: its history isn't ours to delete
     names = ["DeskPets.exe", "DeskPets-ask.exe", "_internal"] if FROZEN else [
-        "pets.py", "test_pets.py", "test_share.py", "test_exe.py", "test_uninstall.py", "test_security.py", "DeskPets.spec", "README.md", ".gitignore", "__pycache__"]
+        "pets.py", "test_pets.py", "test_share.py", "test_exe.py", "test_uninstall.py", "test_security.py", "DeskPets.spec", "README.md", "LICENSE", ".gitignore", "__pycache__"]
     return folder, [p for p in (os.path.join(folder, n) for n in names) if os.path.exists(p)]
 
 
