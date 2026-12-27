@@ -25,7 +25,8 @@ with Listener(pets.PIPE, "AF_PIPE", authkey=key) as srv:
     out = json.loads(reply(ask("--hook"), "Yes", json.dumps({"hook_event_name": "Stop", "last_assistant_message": "Push it?"}).encode()))
     assert out["decision"] == "block" and out["reason"].endswith("Yes")
 
-# the pets themselves: start, listen, take a question, stay up
+# the pets themselves, on a first run: start, listen, take a question, stay up
+os.remove(os.path.join(data, "pipe.key"))
 app = subprocess.Popen([os.path.join(folder, "DeskPets.exe")], env=env)
 try:
     for _ in range(100):
@@ -33,6 +34,8 @@ try:
         assert app.poll() is None, "DeskPets.exe closed by itself"
         if os.path.basename(pets.PIPE) in os.listdir(r"\\.\pipe"): break
     else: raise AssertionError("DeskPets.exe never started listening")
+    with open(os.path.join(data, "pipe.key"), "rb") as f: key = f.read()
+    with open(os.path.join(data, "my_pets.json"), encoding="utf-8") as f: assert [p["name"] for p in json.load(f)] == ["Braid"]
     with Client(pets.PIPE, "AF_PIPE", authkey=key) as c:
         c.send_bytes(json.dumps({"input": {"questions": [{"question": "Hi?", "options": []}]}, "stop": False, "from": "test"}).encode())
         assert not c.poll(2)  # waiting for a person

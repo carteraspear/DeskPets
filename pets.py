@@ -4,7 +4,7 @@
   python  pets.py --ask "Question?" [--option A --option B] [--from Name]
                           for any other assistant: prints the answer, or exits with code 1
 """
-import argparse, ctypes, getpass, itertools, json, math, os, queue, random, re, shutil, struct, subprocess, sys, tempfile, threading, time, wave, winsound
+import argparse, colorsys, ctypes, getpass, itertools, json, math, os, queue, random, re, shutil, struct, subprocess, sys, tempfile, threading, time, wave, winsound
 from ctypes import wintypes
 from multiprocessing import AuthenticationError
 from multiprocessing.connection import Client, Listener, answer_challenge, deliver_challenge
@@ -175,9 +175,9 @@ PERSONALITIES = {
         "um... you should take a little rest.", "i was brave today. i walked all the way over there."],
     "Cheerful": [
         "Hi!", "I like it here.", "You're back! Best part of my day!", "High five! I'll jump for it!",
-        "Today has excellent wiggle potential.", "I did a spin while you were away!",
+        "Today is going to be a good one.", "I did a spin while you were away!",
         "You've got this, and I've got snacks!", "Look at you go!", "Everything is better with company!",
-        "I named that icon Gerald!", "Hooray for whatever you just did!", "My feet are happy today!",
+        "I'm glad you're here!", "Hooray for whatever you just did!", "My feet are happy today!",
         "Let's celebrate something small!", "You click, I smile. Great system!"],
     "Grumpy": [
         "What.", "I was having a perfectly good stand.", "Fine. Hello.", "Five more minutes of silence, please.",
@@ -191,11 +191,11 @@ PERSONALITIES = {
         "Gasp! You noticed me!", "Tonight, I nap. Tomorrow, glory!", "Behold! My good side! Both of them!",
         "The floor caught me. We are bonded now.", "Bring me a snack, that I may live!",
         "I wept when you minimized that window.", "Such a click! Such feeling!",
-        "They will write ballads about this Tuesday!", "I faint! I recover! I bow!",
+        "What a day this has been!", "I faint! I recover! I bow!",
         "The spotlight, please. A little to the left."],
     "Sleepy": [
         "Mmf... hello.", "I was resting my eyes. All of them.", "Is it bedtime yet?", "Yaaawn. Sorry. Hi.",
-        "I dreamed I was a very soft folder.", "Five more minutes...", "This taskbar is surprisingly cozy.",
+        "I had a very nice dream.", "Five more minutes...", "This taskbar is surprisingly cozy.",
         "I'll walk over there after my nap.", "Zzz... oh! I'm awake.", "Blankets are a wonderful invention.",
         "You look like you could use a nap too.", "I counted sheep. They counted me back.",
         "Shhh. The icons are sleeping.", "Wake me for snacks."],
@@ -203,9 +203,9 @@ PERSONALITIES = {
 
 
 # Names and personalities of the two built-in pets; drawn pets keep theirs in their slot.
-people = {
-    "Fern": {"name": "Fern", "personality": "Shy", "phrases": {}, "bubble": {}, "squeak": "High", "removed": False},
-    "Clamp": {"name": "Clamp", "personality": "Productive", "phrases": {}, "bubble": {}, "squeak": "Low", "removed": False},
+people = {  # "given": False on newer installs, which start with only Braid
+    "Fern": {"name": "Fern", "personality": "Shy", "phrases": {}, "bubble": {}, "squeak": "High", "removed": False, "given": True},
+    "Clamp": {"name": "Clamp", "personality": "Productive", "phrases": {}, "bubble": {}, "squeak": "Low", "removed": False, "given": True},
 }
 
 
@@ -252,6 +252,7 @@ def load_settings():
             mine = saved.get("Pets", {}).get(key, {})
             read_person(who, mine)
             who["removed"] = mine.get("removed") is True
+            who["given"] = mine.get("given") is not False
         if saved.get("WaitMinutes") in (1, 2, 3):
             options["WaitMinutes"] = saved["WaitMinutes"]
         for group, parts in colors.items():
@@ -353,6 +354,90 @@ def import_pet(path):
     if not drawn(slot["front"]):
         raise ValueError("This design has no front view.")
     slot["name"] = "".join(c for c in slot["name"] if c.isprintable()).strip() or "My pet"
+    return slot
+
+
+PICTURES = "*.png *.bmp *.gif *.jpg *.jpeg *.tif *.tiff *.ico"
+
+
+def read_picture(path, limit=240):
+    """Rows of (r, g, b, a) from any picture Windows can open, thinned to at most `limit` squares a side."""
+    g, P = ctypes.windll.gdiplus, ctypes.c_void_p
+    class Data(ctypes.Structure):
+        _fields_ = [("w", ctypes.c_uint), ("h", ctypes.c_uint), ("stride", ctypes.c_int), ("format", ctypes.c_int), ("scan", P), ("reserved", P)]
+    token, img, w, h, data = P(), P(), ctypes.c_uint(), ctypes.c_uint(), Data()
+    startup = (ctypes.c_byte * 24)(1)  # GdiplusStartupInput: version 1, the rest zero
+    if g.GdiplusStartup(ctypes.byref(token), startup, None):
+        raise ValueError("Windows could not open pictures.")
+    try:
+        if g.GdipCreateBitmapFromFile(ctypes.c_wchar_p(os.path.abspath(path)), ctypes.byref(img)):
+            raise ValueError("This isn't a picture DeskPets can open, or the file is damaged.")
+        g.GdipGetImageWidth(img, ctypes.byref(w)); g.GdipGetImageHeight(img, ctypes.byref(h))
+        w, h = w.value, h.value
+        if not 0 < w * h <= 40_000_000:
+            raise ValueError("This picture is too big. Use one under 40 megapixels.")
+        if g.GdipBitmapLockBits(img, None, 1, 0x26200A, ctypes.byref(data)):  # read only, 32-bit BGRA
+            raise ValueError("This isn't a picture DeskPets can open, or the file is damaged.")
+        try:
+            step, rows = max(1, w / limit, h / limit), []
+            across = [int((i + 0.5) * step) * 4 for i in range(max(1, int(w / step)))]
+            for j in range(max(1, int(h / step))):
+                line = ctypes.string_at(data.scan + int((j + 0.5) * step) * data.stride, w * 4)
+                rows.append([(line[i + 2], line[i + 1], line[i], line[i + 3]) for i in across])
+            return rows
+        finally:
+            g.GdipBitmapUnlockBits(img, ctypes.byref(data))
+    finally:
+        if img:
+            g.GdipDisposeImage(img)
+        g.GdiplusShutdown(token)
+
+
+def shrink(rows):
+    """Any picture as an N x N drawing: a plain background goes, and the rest is fitted to stand on the bottom edge."""
+    h, w = len(rows), len(rows[0])
+    grid = [[c[:3] if c[3] >= 128 else None for c in r] for r in rows]
+    corners = {grid[0][0], grid[0][-1], grid[-1][0], grid[-1][-1]}
+    solid = not any(c is None for r in grid for c in r)
+    near = lambda a, b: a is not None and max(abs(i - j) for i, j in zip(a, b)) <= 24  # JPEGs smudge a plain colour
+    if solid and all(near(c, grid[0][0]) for c in corners):  # clear it inwards from the edges only
+        back, todo = grid[0][0], [(x, y) for x in range(w) for y in (0, h - 1)] + [(x, y) for y in range(h) for x in (0, w - 1)]
+        while todo:
+            x, y = todo.pop()
+            if 0 <= x < w and 0 <= y < h and near(grid[y][x], back):
+                grid[y][x] = None
+                todo += [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)]
+    ys = [y for y, r in enumerate(grid) if any(r)]
+    xs = [x for x in range(w) if any(r[x] for r in grid)]
+    if not ys:
+        raise ValueError("This picture is blank.")
+    if w == h and w % N == 0:  # already drawn on this grid, perhaps enlarged: keep every square where it is
+        x0, y0, cw, ch = 0, 0, w, h
+    else:
+        x0, y0, cw, ch = xs[0], ys[0], xs[-1] - xs[0] + 1, ys[-1] - ys[0] + 1
+    step = max(1, max(cw, ch) / N)
+    nw, nh = max(1, min(N, round(cw / step))), max(1, min(N, round(ch / step)))
+    out = blank()
+    for j in range(nh):
+        for i in range(nw):
+            cells = [grid[y][x] for y in range(y0 + j * ch // nh, max(y0 + j * ch // nh + 1, y0 + (j + 1) * ch // nh))
+                     for x in range(x0 + i * cw // nw, max(x0 + i * cw // nw + 1, x0 + (i + 1) * cw // nw))]
+            seen = [c for c in cells if c]
+            if 2 * len(seen) >= len(cells):
+                best = max(set(seen), key=seen.count)
+                if 3 * seen.count(best) < len(seen):  # a photo: no main colour, so mix them
+                    best = tuple(sum(v) // len(seen) for v in zip(*seen))
+                out[N - nh + j][(N - nw) // 2 + i] = "#%02x%02x%02x" % best
+    if not drawn(out):
+        raise ValueError("This picture is too thin to turn into a pet.")
+    return out
+
+
+def import_picture(path):
+    """A slot whose front view is this picture. It walks facing the front until a side view is drawn."""
+    name = "".join(c for c in os.path.splitext(os.path.basename(path))[0] if c.isprintable()).strip()[:20].strip()
+    slot = new_slot(name or "My pet")
+    slot["front"] = shrink(read_picture(path))
     return slot
 
 
@@ -522,7 +607,7 @@ class Pet:
         self.x, self.y, self.vy = l + int((r - l) * start), b - self.size, 0
         self.target, self.pause, self.tick = self.x, 60, 0
         self.queue, self.shown, self.bubble, self.bubble_ticks = [], None, None, 0
-        self.grab, self.moved, self.hidden, self.all = None, False, False, [self]
+        self.grab, self.moved, self.hidden, self.all, self.treat_until = None, False, False, [self], 0
         self.menu = tk.Menu(w, tearoff=0)
         self.pic.bind("<Button-3>", self.popup)
         self.pic.bind("<Button-1>", self.press)
@@ -533,6 +618,7 @@ class Pet:
     def paint(self):
         pal = palette(self.key)
         self.img = {k: picture(self.root, rows, pal, self.px) for k, rows in self.art.items()}
+        self.add_treats()
         self.pic.config(image=self.img["open"])
 
     @property
@@ -546,6 +632,12 @@ class Pet:
 
     def phrases(self): return self.who["phrases"].get(self.who["personality"]) or PERSONALITIES[self.who["personality"]]
 
+    def design(self):
+        """This pet as a drawn pet's slot, to export."""
+        pal = palette(self.key)
+        front, side = ([[pal.get(c, ".") for c in r] for r in self.art[k]] for k in ("open", "right0"))
+        return {**new_slot(self.name), **{k: self.who[k] for k in ("personality", "phrases", "squeak", "bubble")}, "front": front, "side": side}
+
     def tune(self): self.squeak = make_squeak(self.key, PITCH[self.who["squeak"]])
 
     def main_color(self): return next(iter(colors[self.key].values()))
@@ -556,10 +648,24 @@ class Pet:
         self.last_line = random.choice([l for l in lines if l != self.last_line] or lines)
         self.say(self.last_line)
 
+    def treat(self):
+        self.treat_until = time.time() + 5
+        self.say(random.choice(["Crunchy. Thank you.", "For me? Best day."]))
+
+    def mouth(self): return (9, 11) if self.key == "Fern" else (9, 12)
+
+    def add_treats(self):
+        """Front views with a tiny cupcake at the mouth: three pink squares over a brown one."""
+        x, y = self.mouth()
+        for k in ("open", "shut"):
+            img = self.img["treat " + k] = self.img[k].copy()
+            for cx, cy, c in ((x - 1, y, "#ff8fc0"), (x, y, "#ff8fc0"), (x + 1, y, "#ff8fc0"), (x, y + 1, "#7a4a28")):
+                img.put(c, to=(cx * self.px, cy * self.px, (cx + 1) * self.px, (cy + 1) * self.px))
+
     def popup(self, e):
         m, out = self.menu, [p for p in self.all if not p.hidden]
         m.delete(0, "end")
-        m.add_command(label="Give a snack", command=lambda: self.say(random.choice(["Crunchy. Thank you.", "For me? Best day."])))
+        m.add_command(label="Give a treat", command=self.treat)
         m.add_command(label="Settings", command=lambda: open_settings(self.root, self.all))
         m.add_command(label="My pets", command=lambda: open_pets(self.root, self.all))
         m.add_separator()
@@ -625,6 +731,7 @@ class Pet:
         l, t, r, b = self.area()
         floor, bob, falling = b - self.size, False, False
         look = "shut" if self.tick % 80 < 3 else "open"
+        eating = time.time() < self.treat_until
         if not self.grab:
             self.x = max(l, min(r - self.size, self.x))
             if self.y < floor or self.vy < 0:
@@ -635,7 +742,7 @@ class Pet:
                     self.y, self.vy = floor, -0.35 * self.vy if self.vy > 5 * self.px else 0
             elif self.bubble:
                 self.y, bob = floor, self.shown and self.tick % 20 < 10
-            elif self.pause > 0 or not options["Walk"]:
+            elif self.pause > 0 or eating or not options["Walk"]:
                 self.y = floor
                 self.pause = max(0, self.pause - 1)
             elif abs(self.x - self.target) <= self.px:
@@ -646,7 +753,7 @@ class Pet:
                 self.x += max(1, self.px // 2) * way
                 bob = self.hop and self.tick % 8 < 4
                 look = ("right" if way > 0 else "left") + str(self.tick // 4 % 2)
-        self.pic.config(image=self.img[look])
+        self.pic.config(image=self.img["treat " + look if eating else look])
         self.win.geometry(f"+{self.x}+{self.y - (self.px if bob else 0)}")
         if self.bubble and not self.shown:
             self.bubble_ticks -= 1
@@ -694,14 +801,18 @@ class Pet:
         who = self.name + (f"  |  {ask['from']}" if ask["from"] else "")
         self.bubble = Bubble(self, who, q["question"], q, answer, lambda: self.finish(ask, None))
 
-    def finish(self, ask, result):
+    def dismiss(self):
+        """The flower was clicked: close the bubble. A question goes back to the assistant's own app."""
+        self.finish(self.shown, None, quiet=True) if self.shown else self.close()
+
+    def finish(self, ask, result, quiet=False):
         ask["result"] = result
         ask["done"].set()
         self.queue.remove(ask)
         self.close()
         if self.queue:
             self.next()
-        else:
+        elif not quiet:
             self.say("Got it. Passing that along." if result else "Okay, it's waiting in the app.")
 
 
@@ -718,6 +829,8 @@ class Custom(Pet):
             self.hidden = True
             self.win.withdraw()
 
+    def design(self): return self.slot
+
     @property
     def has_art(self): return drawn(self.slot["front"])
 
@@ -732,6 +845,13 @@ class Custom(Pet):
         cells = [c for row in self.slot["front"] for c in row if c != "." and 0.03 < brightness(c) < 0.9]
         return max(set(cells), key=cells.count) if cells else DEFAULTS["Fern"]["Fur"]
 
+    def mouth(self):
+        # ponytail: a guess, just below the middle of the drawing; right for the templates. Let people place it if theirs look off.
+        cells = [(x, y) for y, row in enumerate(self.slot["front"]) for x, c in enumerate(row) if c != "."] or [(9, 0), (9, 19)]
+        xs, top, bottom = [x for x, _ in cells], cells[0][1], cells[-1][1]
+        body = [x for x, y in cells if y <= top + (bottom - top) // 2] or xs  # the head, so a tail doesn't pull it sideways
+        return max(1, min(N - 2, (min(body) + max(body)) // 2)), min(N - 2, top + round((bottom - top) * 0.5))
+
     def paint(self):
         front = self.slot["front"]
         side = self.slot["side"] if drawn(self.slot["side"]) else front
@@ -739,6 +859,7 @@ class Custom(Pet):
         make = lambda rows: picture(self.root, rows, pal, self.px)
         front, right, left = make(front), make(side), make([r[::-1] for r in side])
         self.img = {"open": front, "shut": front, "right0": right, "right1": right, "left0": left, "left1": left}
+        self.add_treats()
         self.pic.config(image=front)
 
     def hide(self):
@@ -798,8 +919,11 @@ class Bubble:
         self.w, self.h = box.winfo_reqwidth() + int(36 * u), box.winfo_reqheight() + int(46 * u)
         self.canvas.config(width=self.w, height=self.h)
         self.canvas.create_window(int(15 * u), int(18 * u), window=box, anchor="nw")
-        self.flower = picture(pet.root, FLOWER, palette("Bubble", chosen), max(2, round(3 * u)))
+        self.close, self.flower = lambda: pet.dismiss(), picture(pet.root, FLOWER, palette("Bubble", chosen), max(2, round(3 * u)))
         self.canvas.create_image(self.w, 0, image=self.flower, anchor="ne", tags="flower")
+        self.canvas.tag_bind("flower", "<Button-1>", lambda e: self.close())
+        self.canvas.tag_bind("flower", "<Enter>", lambda e: self.canvas.config(cursor="hand2"))
+        self.canvas.tag_bind("flower", "<Leave>", lambda e: self.canvas.config(cursor=""))
         self.tx = None
         self.place(pet)
         w.deiconify()
@@ -874,51 +998,65 @@ CAT = [
     "...KBK........KBK...",
     "...KBBK......KBBK...",
     "...KBPBKKKKKKBPBK...",
-    "...KBPBBEBBEBBPBK...",
-    "...KBBBBEBBEBBBBK...",
-    "...KBBBBBBBBBBBBK...",
+    "...KBPBEBEEBEBPBK...",
+    "...KBBBEBEEBEBBBK...",
+    "...KBBBBBEEBBBBBK...",
     "...KBYKBBBBBBKYBK...",
-    "...KBYKBBPPBBKYBK...",
+    "...KEYKBBPPBBKYEK...",
     "...KBBBBCKKCBBBBK...",
-    "....KBBCCCCCCBBK....",
+    "....KEBCCCCCCBEK....",
     ".....KKBCCCCBKK.....",
     "......KBBCCBBK......",
     ".....KBBCCCCBBK.KK..",
-    ".....KBBCCCCBBKKBBK.",
-    ".....KEBCCCCBEK.KBK.",
-    ".....KBBCCCCBBKKBBK.",
-    ".....KEBCCCCBEBBBK..",
+    ".....KEECCCCEEKKBBK.",
+    ".....KBBCCCCBBK.KEK.",
+    ".....KEECCCCEEKKBBK.",
+    ".....KBBCCCCBBEEEK..",
     ".....KBKCBBCKBKKK...",
     ".....KKKKKKKKKK....."]
 CAT_SIDE = [
     "...........KK..KK...",
     ".KK........KBKKBK...",
-    "KBBK.......KBBBBK...",
-    "KEBK......KBEBBBBK..",
+    "KBBK.......KBEBBK...",
+    "KEEK......KBEBEBBK..",
     ".KBBK.....KBEBBYKBK.",
-    "..KEK.....KBBBBYKBPK",
+    "..KEEK....KEBBBYKBPK",
     "..KBBK....KBBBBBCCK.",
     "...KEK.....KBBCCCK..",
     "...KBBKKKKKKBBKKK...",
     "...KBBEBBEBBEBBK....",
     "...KBBEBBEBBEBBK....",
-    "...KBBBBBBBBBBBK....",
+    "...KBBEBBEBBEBBK....",
     "...KBBCCCCCCCBBK....",
     "...KBBCCCCCCCBBK....",
     "...KBBKKKKKKKBBK....",
+    "...KEEK.....KEEK....",
     "...KBBK.....KBBK....",
-    "...KBBK.....KBBK....",
-    "...KBBK.....KBBK....",
+    "...KEEK.....KEEK....",
     "...KCCK.....KCCK....",
     "...KKKK.....KKKK...."]
 BASE = {"K": "#262230", "W": "#ffffff"}
-# Starting points for a drawing: front rows, side rows (None: walks facing the front), colours.
+DEER = [re.sub("[GgY]", ".", r) for r in FERN]
+DEER_SIDE = [re.sub("[GgY]", ".", r) for r in FERN_WALK[0]]
+DEER_SIDE[10:12] = ["..KKKKKKKKBBBK......", ".KCKBBBBBBBBBK......"]  # the back, where the wings were
+# Starting points for a drawing: front rows, side rows, colours.
 TEMPLATES = {
-    "Fern": (FERN, FERN_WALK[0], COLORS),
-    "Clamp": (CLAMP, None, COLORS),
+    "Deer": (DEER, DEER_SIDE, COLORS),
     "Puppy": (PUPPY, PUPPY_SIDE, {**BASE, "B": "#d9a05b", "E": "#8a5a34", "C": "#fff0d8", "P": "#f08a94"}),
-    "Cat": (CAT, CAT_SIDE, {**BASE, "B": "#9aa0b4", "E": "#666c84", "C": "#f2f2f6", "P": "#f0a0b0", "Y": "#b8d850"}),
+    "Cat": (CAT, CAT_SIDE, {**BASE, "B": "#8e929c", "E": "#3a3c46", "C": "#d9dbe1", "P": "#f28c9c", "Y": "#8ccf6a"}),
 }
+
+
+def template(name, outline=False):
+    """A new drawn pet from a template, in its colours or as an outline to colour in."""
+    front, side, pal = TEMPLATES[name]
+    if outline:
+        pal = {c: pal["K"] if c == "K" else "#ffffff" for c in pal}
+    slot = new_slot("My pet")
+    slot.update(front=[[pal.get(c, ".") for c in r] for r in front], side=[[pal.get(c, ".") for c in r] for r in side])
+    return slot
+
+
 # art, blink, blink row, walk, starting place. The first one listed is the first pet.
 BUILT_IN = {
     "Fern": (FERN, FERN_BLINK, 7, FERN_WALK, 0.85),
@@ -943,10 +1081,18 @@ def add_drawn(root, everyone, slot):
     return pet
 
 
+def add_braid(root, everyone):
+    slots.append(template("Cat"))
+    slots[-1].update(name="Braid", bubble={"Background": "#e3e6ee", "Flower": "#f28c9c"}, shown=True)
+    save_slots()
+    return add_drawn(root, everyone, slots[-1])
+
+
 def ensure_someone(root, everyone):
     """Somebody visible has to stay, to ask questions and hold the menu."""
     if all(p.hidden for p in everyone):
-        pet = next((p for p in everyone if p.has_art), None) or add_built_in(root, everyone, "Fern")
+        pet = next((p for p in everyone if p.has_art), None) or (
+            add_built_in(root, everyone, "Fern") if people["Fern"]["given"] else add_braid(root, everyone))
         if pet.hidden:
             pet.show()
 
@@ -1018,9 +1164,120 @@ def swatch(parent, color, command, width=5):
     return b
 
 
-def ask_color(parent, color, title):
-    from tkinter import colorchooser
-    return colorchooser.askcolor(color, parent=parent, title=title)[1]
+ICONS = {
+    "Draw": [
+        "........KK.", ".......KPPK", "......KYKPK", ".....KYYYK.", "....KYYYK..", "...KYYYK...",
+        "..KYYYK....", ".KWYYK.....", ".KWWK......", "KKKK.......", "KK........."],
+    "Erase": [
+        "...........", "......KKK..", ".....KPPPK.", "....KPPPPPK", "...KPPPPPK.", "..KWPPPPK..",
+        ".KWWWPPK...", "KWWWWWK....", "KWWWWK.....", ".KKKK......", "..........."],
+    "Undo": [
+        "...........", "...K.......", "..KK.......", ".KKKKKKK...", "KKKKKKKKK..", ".KKKKKKKKK.",
+        "..KK...KKK.", "...K....KK.", "........KK.", ".....KKKK..", ".....KKK..."]}
+
+
+def icon(parent, name):
+    pal = {"K": "#262230", "Y": "#f8c840", "P": "#f58ab8", "W": "#ffffff"}
+    return picture(parent, ICONS[name], pal, max(1, round(parent.winfo_fpixels("1i") / 60)))
+
+
+class Picker:
+    """A colour picker that sits in the page. `aim` says what it is colouring and who hears about it."""
+    W, H = 32, 24
+
+    def __init__(self, parent):
+        self.z = z = max(4, round(5 * parent.winfo_fpixels("1i") / 96))
+        self.hsv, self.pick, self.square = (0, 0, 0), lambda c, done: None, None
+        self.frame = f = tk.Frame(parent)
+        self.title = tk.Label(f, font=FONT, anchor="w", justify="left", wraplength=self.W * z)
+        self.title.pack(fill="x")
+        def canvas(h):
+            c = tk.Canvas(f, width=self.W * z, height=h, highlightthickness=1, highlightbackground="#262230", cursor="crosshair")
+            c.pack(pady=(4, 0))
+            return c
+        self.sv, self.hue = canvas(self.H * z), canvas(3 * z)
+        self.sv.create_image(1, 1, anchor="nw", tags="image")
+        for i in range(self.W):
+            self.hue.create_rectangle(i * z + 1, 0, i * z + z + 1, 3 * z + 2, width=0, fill=self.hex(i / self.W, 1, 1))
+        for c, set_ in ((self.sv, self.set_sv), (self.hue, self.set_hue)):
+            c.bind("<Button-1>", lambda e, s=set_: s(e, False))
+            c.bind("<B1-Motion>", lambda e, s=set_: s(e, False))
+            c.bind("<ButtonRelease-1>", lambda e, s=set_: s(e, True))
+        row = tk.Frame(f); row.pack(fill="x", pady=(4, 0))
+        self.now = tk.Label(row, width=5, relief="solid", bd=1); self.now.keep = True
+        self.now.pack(side="left", padx=(0, 6))
+        self.code = tk.StringVar(f)
+        entry = tk.Entry(row, textvariable=self.code, width=9, font=FONT)
+        entry.pack(side="left")
+        entry.bind("<KeyRelease>", self.typed)
+
+    @staticmethod
+    def hex(h, s, v): return "#%02x%02x%02x" % tuple(round(x * 255) for x in colorsys.hsv_to_rgb(h, s, v))
+
+    def aim(self, title, color, pick):
+        self.title.config(text=title)
+        self.pick = pick
+        self.show(color)
+
+    def show(self, color):
+        h, s, v = colorsys.rgb_to_hsv(*(x / 255 for x in rgb(color)))
+        self.hsv = (h if s and v else self.hsv[0], s, v)  # greys have no hue of their own
+        self.draw(color)
+
+    def draw(self, color, typed=False):
+        h, s, v = self.hsv
+        z, w, t = self.z, self.W * self.z, self.H * self.z
+        if self.square != h:
+            self.square = h
+            img = tk.PhotoImage(master=self.sv, width=self.W, height=self.H)
+            img.put(" ".join("{" + " ".join(self.hex(h, x / (self.W - 1), 1 - y / (self.H - 1)) for x in range(self.W)) + "}" for y in range(self.H)))
+            self.image = img.zoom(z)
+            self.sv.itemconfig("image", image=self.image)
+        self.sv.delete("mark"); self.hue.delete("mark")
+        x, y = s * w, (1 - v) * t
+        for r, c in ((6, "#000000"), (5, "#ffffff")):
+            self.sv.create_oval(x - r, y - r, x + r, y + r, outline=c, width=2 if c == "#ffffff" else 1, tags="mark")
+        self.hue.create_rectangle(h * w - 2, 1, h * w + 3, 3 * z, outline="#000000", fill="#ffffff", tags="mark")
+        self.now.config(bg=color)
+        if not typed:
+            self.code.set(color)
+
+    def set_sv(self, e, done):
+        self.change(self.hsv[0], min(1, max(0, e.x / (self.W * self.z))), 1 - min(1, max(0, e.y / (self.H * self.z))), done)
+
+    def set_hue(self, e, done):
+        h, s, v = self.hsv
+        self.change(min(0.999, max(0, e.x / (self.W * self.z))), s, v, done)
+
+    def change(self, h, s, v, done):
+        self.hsv = (h, s, v)
+        c = self.hex(h, s, v)
+        self.draw(c)
+        self.pick(c, done)
+
+    def typed(self, _):
+        c = "#" + self.code.get().strip().lstrip("#").lower()
+        if re.fullmatch(r"#[0-9a-f]{6}", c) and c != self.now["bg"]:
+            h, s, v = colorsys.rgb_to_hsv(*(x / 255 for x in rgb(c)))
+            self.hsv = (h if s and v else self.hsv[0], s, v)
+            self.draw(c, typed=True)
+            self.pick(c, True)
+
+
+def twice(button, action, needed=lambda: True):
+    """Make a button ask to be clicked a second time before it does something drastic."""
+    text = button["text"]
+    def calm():
+        if button.winfo_exists():
+            button.config(text=text)
+    def click():
+        if button["text"] == text and needed():
+            button.config(text="Click again to confirm")
+            button.after(4000, calm)
+        else:
+            calm()
+            action()
+    button.config(command=click)
 
 
 # ---- AI assistants ----
@@ -1078,58 +1335,147 @@ def connect_claude(on):
     os.replace(CLAUDE + ".tmp", CLAUDE)
 
 
-def ask_command():
+def ask_command(question='--ask "Your question?" --option "First choice" --option "Second choice"'):
     """Works unchanged in PowerShell, Command Prompt and Bash, unless the program's path has a space."""
     exe, *rest = helper()
     if " " in exe:
         exe = "python" if rest else f'& "{exe}"'  # "&" is PowerShell's way to run a quoted path
-    return " ".join([exe] + [f'"{r}"' for r in rest] + ['--ask "Your question?" --option "First choice" --option "Second choice"'])
+    return " ".join([exe] + [f'"{r}"' for r in rest] + [question])
 
 
-def instructions():
+def instructions(who="Your name"):
     return ("When you need to ask me a question, run this command. It shows the question on my screen and prints my answer:\n\n"
             f"{ask_command()}\n\n"
-            "Leave out --option for an open question. Add --from \"Your name\" to show who is asking. "
-            f"I have {options['WaitMinutes']} minute(s) to answer, so let the command run for at least 200 seconds. "
+            f"Leave out --option for an open question. Add --from \"{who}\" to show who is asking. "
+            "I have a few minutes to answer, so let the command run for at least 200 seconds. "
             "If it exits with code 1, I did not answer there: ask me in the chat instead.")
 
 
+HOME = os.path.expanduser("~")
+CODEX = os.environ.get("CODEX_HOME") or os.path.join(HOME, ".codex")
+# Assistants that read one instructions file for every project. DeskPets adds a marked block to it, and removes only that.
+RULES = {
+    "ChatGPT (Codex)": os.path.join(CODEX, "AGENTS.md"),
+    "Gemini (Gemini CLI, Antigravity)": os.path.join(HOME, ".gemini", "GEMINI.md"),
+    "GitHub Copilot CLI": os.path.join(HOME, ".copilot", "copilot-instructions.md"),
+}
+# Assistants whose instructions are pasted in by hand, and where.
+PASTE = {
+    "Cursor": "In Cursor, open Settings, then Rules, and paste this as a User Rule.",
+    "Copilot in VS Code": "In VS Code's Chat view, open the Chat Instructions menu, make a new instructions file for all your projects, and paste this.",
+    "Windsurf": "In Windsurf's Cascade panel, open Rules or Memories, add a Global rule, and paste this.",
+    "Cline": "In Cline, open the Rules panel, add a Global rule file, and paste this.",
+    "opencode": "Paste this into AGENTS.md in the .config\\opencode folder in your user folder.",
+    "Another assistant": "Paste this into your assistant's rules or instructions. It works with any assistant that can run commands on this PC.",
+}
+BLOCK = ("<!-- DeskPets: start -->", "<!-- DeskPets: end -->")
+
+
+def rules_file(name):
+    path = RULES[name]
+    override = os.path.join(os.path.dirname(path), "AGENTS.override.md")  # Codex reads this one instead when it exists
+    return override if "Codex" in name and os.path.exists(override) else path
+
+
+def read_rules(path):
+    """An instructions file split around our block: before, block, after. Raises when it can't be read safely."""
+    try:
+        with open(path, encoding="utf-8", newline="") as f:
+            text = f.read()
+    except FileNotFoundError:
+        return "", "", ""
+    if text.count(BLOCK[0]) != text.count(BLOCK[1]) or text.count(BLOCK[0]) > 1:
+        raise ValueError("The DeskPets part of the file was edited by hand.")
+    if BLOCK[0] not in text:
+        return text, "", ""
+    i, j = text.index(BLOCK[0]), text.index(BLOCK[1]) + len(BLOCK[1])
+    if j <= i:
+        raise ValueError("The DeskPets part of the file was edited by hand.")
+    return text[:i], text[i:j], text[j:]
+
+
+def rules_connected(name): return bool(read_rules(rules_file(name))[1])
+
+
+def connect_rules(name, on):
+    """Add or remove only our own block; everything else in the file stays as it was."""
+    for path in {rules_file(name)} if on else {RULES[name], rules_file(name)}:
+        before, block, after = read_rules(path)
+        if on:
+            if not block and before and not before.endswith("\n"):
+                before += "\n"
+            text = before + BLOCK[0] + "\n" + instructions(name.split(" (")[0]) + "\n" + BLOCK[1] + (after or "\n")
+        elif block:
+            text = before + after.removeprefix("\r").removeprefix("\n")
+        else:
+            continue
+        if not text.strip():
+            os.remove(path)  # there was nothing in it but us
+            continue
+        with open(path + ".deskpets-tmp", "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        os.replace(path + ".deskpets-tmp", path)
+
+
 def open_connect(root, pets):
-    from tkinter import messagebox
+    from tkinter import messagebox, ttk
     w = window(root, "AI assistants", pets)
     if not w:
         return
-    tk.Label(w, text="Claude Code", font=BOLD).pack(anchor="w")
-    row = tk.Frame(w); row.pack(anchor="w", pady=(2, 12))
-    status = tk.Label(row, font=FONT)
-    button = tk.Button(row, font=FONT, padx=8)
-    button.pack(side="left"); status.pack(side="left", padx=8)
-    def refresh():
-        try:
-            on = claude_connected()
-            status.config(text="Connected" if on else "Not connected")
-            button.config(text="Disconnect" if on else "Connect", command=lambda: change(not on), state="normal")
-        except (OSError, ValueError, TypeError):
-            status.config(text="Its settings file can't be read, so it was left alone.")
-            button.config(text="Connect", state="disabled")
-    def change(on):
-        try:
-            connect_claude(on)
-        except (OSError, ValueError, TypeError, AttributeError) as e:
-            messagebox.showerror("DeskPets", f"Claude Code's settings were not changed.\n{e}", parent=w)
+    tk.Label(w, text="Connect with one click", font=BOLD).pack(anchor="w")
+    table = tk.Frame(w); table.pack(anchor="w", pady=(2, 10))
+    def add(row, name, installed, connected, connect):
+        """One assistant: its name, a button and how things stand."""
+        tk.Label(table, text=name, font=FONT).grid(row=row, column=0, sticky="w", padx=(0, 12), pady=2)
+        button = tk.Button(table, font=FONT, padx=8, width=10)
+        button.grid(row=row, column=1, pady=2)
+        status = tk.Label(table, font=FONT)
+        status.grid(row=row, column=2, sticky="w", padx=8)
+        def refresh():
+            try:
+                on = connected()
+                here = on or installed()
+                status.config(text="Connected" if on else "Not connected" if here else "Not found on this PC")
+                button.config(text="Disconnect" if on else "Connect", command=lambda: change(not on), state="normal" if here else "disabled")
+            except (OSError, ValueError, TypeError):
+                status.config(text="Its settings file can't be read, so it was left alone.")
+                button.config(text="Connect", state="disabled")
+        def change(on):
+            try:
+                connect(on)
+            except (OSError, ValueError, TypeError, AttributeError) as e:
+                messagebox.showerror("DeskPets", f"The settings for {name} were not changed.\n{e}", parent=w)
+            refresh()
         refresh()
-    refresh()
-    tk.Label(w, text="Any other assistant", font=BOLD).pack(anchor="w")
-    tk.Label(w, text="Paste this into your assistant's rules or instructions. It works with any\nassistant that can run commands on this PC.", font=FONT, justify="left").pack(anchor="w")
-    text = tk.Text(w, width=66, height=11, font=("Segoe UI", 9), wrap="word", padx=6, pady=4)
-    text.insert("1.0", instructions())
-    text.config(state="disabled")
+    add(0, "Claude Code", lambda: True, claude_connected, connect_claude)
+    for i, name in enumerate(RULES, 1):
+        add(i, name, lambda n=name: os.path.isdir(os.path.dirname(RULES[n])), lambda n=name: rules_connected(n), lambda on, n=name: connect_rules(n, on))
+    row = tk.Frame(w); row.pack(anchor="w")
+    tk.Label(row, text="Or paste instructions into", font=BOLD).pack(side="left", padx=(0, 6))
+    who = ttk.Combobox(row, values=list(PASTE), state="readonly", width=18, font=FONT)
+    who.set("Cursor")
+    who.pack(side="left")
+    where = tk.Label(w, font=FONT, justify="left", anchor="nw", height=2, wraplength=round(5.2 * w.winfo_fpixels("1i")))
+    where.pack(fill="x", pady=(4, 0))
+    text = tk.Text(w, width=72, height=12, font=("Segoe UI", 9), wrap="word", padx=6, pady=4)
     text.pack(pady=6)
+    def asker(): return "Your name" if who.get() == "Another assistant" else who.get()
+    def fill(_=None):
+        where.config(text=PASTE[who.get()])
+        text.config(state="normal")
+        text.delete("1.0", "end")
+        text.insert("1.0", instructions(asker()))
+        text.config(state="disabled")
+        who.selection_clear()
+    who.bind("<<ComboboxSelected>>", fill)
+    fill()
+    tk.Label(w, text="Only assistants that can run commands on this PC can reach your pets. The ChatGPT and Gemini websites and phone apps can't.",
+             font=("Segoe UI", 9), justify="left", wraplength=round(5.2 * w.winfo_fpixels("1i"))).pack(anchor="w", pady=(0, 6))
     def copy(t): w.clipboard_clear(); w.clipboard_append(t)
     def try_it():
         subprocess.Popen(helper() + ["--ask", "Can you see me okay?", "--option", "Yes", "--option", "No", "--from", "Test"],
                          creationflags=subprocess.CREATE_NO_WINDOW, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    for label, command in (("Copy instructions", lambda: copy(instructions())), ("Copy command only", lambda: copy(ask_command())), ("Try it", try_it)):
+    for label, command in (("Copy instructions", lambda: copy(instructions(asker()))), ("Copy command only", lambda: copy(ask_command())), ("Try it", try_it)):
         tk.Button(w, text=label, command=command, font=FONT, padx=6).pack(side="left", padx=(0, 6))
     tk.Button(w, text="Done", command=w.destroy, padx=14).pack(side="right")
     theme()
@@ -1143,7 +1489,7 @@ def program_files():
     if not FROZEN and os.path.exists(os.path.join(folder, ".git")):
         return folder, []  # a code project: its history isn't ours to delete
     names = ["DeskPets.exe", "DeskPets-ask.exe", "_internal"] if FROZEN else [
-        "pets.py", "test_pets.py", "test_share.py", "test_exe.py", "test_uninstall.py", "test_security.py", "test_install.py", "installer.iss", "DeskPets.spec", "README.md", "LICENSE", ".gitignore", "__pycache__"]
+        "pets.py", "test_pets.py", "test_share.py", "test_exe.py", "test_uninstall.py", "test_security.py", "test_install.py", "test_first_run.py", "installer.iss", "DeskPets.spec", "README.md", "LICENSE", ".gitignore", "__pycache__"]
     return folder, [p for p in (os.path.join(folder, n) for n in names) if os.path.exists(p)]
 
 
@@ -1165,6 +1511,11 @@ def remove_data():
     except (OSError, ValueError, TypeError, AttributeError):
         left.append("the connection in Claude Code's settings")
         data = data_files()
+    for name in RULES:
+        try:
+            connect_rules(name, False)
+        except (OSError, ValueError):
+            left.append(f"the DeskPets part of {RULES[name]}")
     winsound.PlaySound(None, 0)  # let go of the sound file
     for path in data:
         try:
@@ -1203,7 +1554,7 @@ def uninstall():
 def ask_uninstall(root, w):
     from tkinter import messagebox
     folder, files = program_files()
-    text = ("Remove DeskPets from this PC?\n\nThis deletes your settings, every pet you drew, the shortcuts and the Claude Code connection. "
+    text = ("Remove DeskPets from this PC?\n\nThis deletes your settings, every pet you drew, the shortcuts and the connections to AI assistants. "
             + (f"The program in {folder} is deleted too." if files else f"The program folder {folder} stays, because it is a Git code project.")
             + "\n\nThis can't be undone. Pets you exported are kept, so export any you want to save first.")
     if messagebox.askyesno("Uninstall DeskPets", text, parent=w, icon="warning", default="no"):
@@ -1288,15 +1639,15 @@ def show_pets(w):
                                             initialfile=re.sub(r'[<>:"/\\|?*]', "", pet.name).strip(" .") or "My pet")
         if path:
             try:
-                export_pet(pet.slot, path)
+                export_pet(pet.design(), path)
             except OSError as e:
                 messagebox.showerror("DeskPets", f"The design was not saved.\n{e}", parent=w)
     def import_():
-        path = filedialog.askopenfilename(parent=w, title="Import a pet", filetypes=kinds)
+        path = filedialog.askopenfilename(parent=w, title="Import a pet", filetypes=[("Pets and pictures", "*.deskpet " + PICTURES), *kinds, ("Pictures", PICTURES)])
         if not path:
             return
         try:
-            slot = import_pet(path)
+            slot = import_pet(path) if path.lower().endswith(".deskpet") else import_picture(path)
         except (OSError, ValueError) as e:
             messagebox.showerror("DeskPets", str(e), parent=w)
             return
@@ -1322,8 +1673,7 @@ def show_pets(w):
                                        (6, "\u2715", lambda p=pet: delete(p), len(pets) > 1)):
             tk.Button(f, text=text, command=command, font=FONT, padx=6, state="normal" if on else "disabled").grid(row=row, column=col, padx=(6, 0), sticky="s", pady=2)
 
-        if isinstance(pet, Custom):
-            tk.Button(f, text="Export", command=lambda p=pet: export(p), font=FONT, padx=6, state="normal" if pet.has_art else "disabled").grid(row=row, column=5, padx=(6, 0), sticky="s", pady=2)
+        tk.Button(f, text="Export", command=lambda p=pet: export(p), font=FONT, padx=6, state="normal" if pet.has_art else "disabled").grid(row=row, column=5, padx=(6, 0), sticky="s", pady=2)
 
     bottom = tk.Frame(f)
     bottom.grid(row=99, column=0, columnspan=7, sticky="ew", pady=(10, 0))
@@ -1331,7 +1681,7 @@ def show_pets(w):
     def create():
         used = {p.name for p in pets}
         slots.append(new_slot(next(n for n in (f"My pet {i}" for i in range(1, 99)) if n not in used)))
-        Editor(w, add_drawn(pets[0].root, pets, slots[-1]))
+        Editor(w, add_drawn(pets[0].root, pets, slots[-1]), new=True)
     def restore(key):
         add_built_in(pets[0].root, pets, key).say("I'm back!")
         save_settings()
@@ -1339,7 +1689,7 @@ def show_pets(w):
     tk.Button(bottom, text="Create a new pet", command=create, font=BOLD, padx=8, state=room).pack(side="left")
     tk.Button(bottom, text="Import a pet", command=import_, font=FONT, padx=6, state=room).pack(side="left", padx=(6, 0))
     for key, who in people.items():
-        if who["removed"]:
+        if who["removed"] and who["given"]:
             tk.Button(bottom, text=f"Bring back {who['name']}", command=lambda k=key: restore(k), font=FONT, padx=6, state=room).pack(side="left", padx=(6, 0))
     tk.Label(bottom, text=f"{len(pets)} of {MAX_PETS} pets", font=FONT).pack(side="left", padx=8)
 
@@ -1349,27 +1699,31 @@ def show_pets(w):
     theme()
 
 
-def part_colors(parent, current, defaults, changed):
-    """A row of named colour swatches that edit `current`, with a reset button."""
+def part_colors(parent, current, defaults, changed, picker, prefix=""):
+    """A row of named colour swatches that edit `current` through the page's picker, with a reset button."""
     swatches = {}
     def apply():
         for part, s in swatches.items():
             s.config(bg=current[part], activebackground=current[part])
         changed()
         theme()
-    def pick(part):
-        c = ask_color(parent, current[part], part)
-        if c:
+    def aim(part):
+        def pick(c, done):
             current[part] = c
-            apply()
+            swatches[part].config(bg=c, activebackground=c)
+            if done:
+                apply()
+        picker.aim(prefix + part, current[part], pick)
     def reset():
         current.update(defaults)
         apply()
+        aim(next(iter(current)))
     for part, c in current.items():
         tk.Label(parent, text=part, font=FONT).pack(side="left", padx=(8, 3))
-        swatches[part] = swatch(parent, c, lambda p=part: pick(p), 3)
+        swatches[part] = swatch(parent, c, lambda p=part: aim(p), 3)
         swatches[part].pack(side="left")
     tk.Button(parent, text="Reset", command=reset, font=("Segoe UI", 8)).pack(side="left", padx=(8, 0))
+    return aim
 
 
 def open_phrases(parent, pet):
@@ -1401,16 +1755,23 @@ def open_phrases(parent, pet):
 class Editor:
     """Edit one pet. Drawn pets get the pixel tools, and every stroke saves itself.
     Built-in pets show the same screen with their named colours; their shape is locked."""
-    def __init__(self, w, pet):
+    def __init__(self, w, pet, new=False, welcome=False):
         from tkinter import ttk
-        self.pet, self.color, self.last = pet, "#262230", None
+        self.w, self.pet, self.color, self.last = w, pet, "#262230", None
+        self.new, self.moving = new, None
         self.mine = isinstance(pet, Custom)
         self.steps = []
         f = page(w)
+        self.look = self.art()
+        f.bind("<Destroy>", lambda e: self.leave() if e.widget is f else None)
         w.editor = self
         self.cell = max(10, round(12 * f.winfo_fpixels("1i") / 96))
+        if welcome:
+            tk.Label(f, text="Welcome! Design your first pet", font=("Segoe UI", 15, "bold")).pack(anchor="w")
+            tk.Label(f, text=f"This is {pet.name}, ready to change. Recolor {pet.name}, draw on top, or press Clear and start your own.\n"
+                     f"Press Save when you're happy. You can come back any time: right-click your pet and choose My pets.", font=FONT, justify="left").pack(anchor="w", pady=(2, 10))
         top = tk.Frame(f); top.pack(fill="x")
-        tk.Button(top, text="\u2190 My pets", command=lambda: show_pets(w), font=FONT, padx=6).pack(side="left")
+        tk.Button(top, text="Save", command=self.save, font=BOLD, padx=10).pack(side="left")
         tk.Label(top, text=pet.name, font=("Segoe UI", 12, "bold")).pack(side="left", padx=10)
         self.shown = tk.BooleanVar(f, not pet.hidden)
         self.show_box = tk.Checkbutton(top, text="Show on desktop", variable=self.shown, font=FONT, command=self.toggle)
@@ -1432,32 +1793,42 @@ class Editor:
                 c.bind("<Leave>", lambda e, c=c: c.itemconfig("hover", state="hidden"))
                 c.bind("<ButtonRelease-1>", lambda e: self.commit())
 
+        self.picker = Picker(views)
+        self.picker.frame.grid(row=0, column=2, rowspan=2, sticky="n", padx=(10, 0))
+
         if self.mine:
+            self.icons = {t: icon(f, t) for t in ICONS}
             tools = tk.Frame(f); tools.pack(fill="x")
             self.tool = tk.StringVar(f, "Draw")
             for t in ("Draw", "Erase", "Fill"):
-                tk.Radiobutton(tools, text=t, value=t, variable=self.tool, indicatoron=False, font=FONT, padx=10).pack(side="left", padx=(0, 4))
-            tk.Button(tools, text="Undo", command=self.undo, font=FONT, padx=6).pack(side="left", padx=(8, 0))
-            tk.Button(tools, text="Clear", command=lambda: self.replace(blank(), blank()), font=FONT, padx=6).pack(side="left", padx=4)
+                tk.Radiobutton(tools, text=t, value=t, variable=self.tool, indicatoron=False, font=FONT, padx=8,
+                               image=self.icons.get(t, ""), compound="left", command=self.aim).pack(side="left", padx=(0, 4), fill="y")
+            tk.Button(tools, text="Undo", command=self.undo, font=FONT, padx=6, image=self.icons["Undo"], compound="left").pack(side="left", padx=(8, 0), fill="y")
+            clear = tk.Button(tools, text="Clear", font=FONT, padx=6)
+            twice(clear, lambda: self.replace(blank(), blank()), self.anything)
+            clear.pack(side="left", padx=4, fill="y")
 
             paint = tk.Frame(f); paint.pack(fill="x", pady=(8, 0))
             tk.Label(paint, text="Color:", font=FONT).pack(side="left")
-            self.swatch = swatch(paint, self.color, self.choose)
+            self.swatch = swatch(paint, self.color, self.aim)
             self.swatch.pack(side="left", padx=(3, 8))
             self.used = tk.Frame(paint); self.used.pack(side="left")  # colours already in the drawing
             tk.Button(paint, text="Change this color everywhere", command=self.recolor, font=("Segoe UI", 8)).pack(side="right")
 
             fill = tk.Frame(f); fill.pack(fill="x", pady=(8, 0))
-            tk.Label(fill, text="Autofill from a template:", font=FONT).pack(side="left")
+            tk.Label(fill, text="Start from an outline:", font=FONT).pack(side="left")
             self.template = ttk.Combobox(fill, values=list(TEMPLATES), state="readonly", width=8, font=FONT)
-            self.template.set("Fern")
+            self.template.set("Cat")
             self.template.pack(side="left", padx=6)
-            tk.Button(fill, text="In color", command=lambda: self.autofill(False), font=FONT, padx=6).pack(side="left")
-            tk.Button(fill, text="Outline", command=lambda: self.autofill(True), font=FONT, padx=6).pack(side="left", padx=4)
+            use = tk.Button(fill, text="Use outline", font=FONT, padx=6)
+            twice(use, self.outline, self.anything)
+            use.pack(side="left")
+            self.aim()
         else:
             row = tk.Frame(f); row.pack(fill="x")
-            part_colors(row, colors[pet.key], DEFAULTS[pet.key], lambda: (save_settings(), pet.paint(), self.refresh()))
-            tk.Label(f, text=f"{pet.name}'s shape is locked. To draw on a copy, create a new pet and autofill it.", font=("Segoe UI", 9)).pack(anchor="w", pady=(8, 0))
+            aim = part_colors(row, colors[pet.key], DEFAULTS[pet.key], lambda: (save_settings(), pet.paint(), self.refresh()), self.picker)
+            aim(next(iter(colors[pet.key])))
+            tk.Label(f, text=f"{pet.name}'s shape is locked. To draw on a copy, export {pet.name} and import the file.", font=("Segoe UI", 9)).pack(anchor="w", pady=(8, 0))
         row = tk.Frame(f); row.pack(fill="x", pady=(10, 0))
         tk.Label(row, text="Speech bubble:", font=FONT).pack(side="left")
         bubble = bubble_colors(pet.who)
@@ -1465,7 +1836,7 @@ class Editor:
             pet.who["bubble"] = dict(bubble)
             pet.save()
             pet.say("How does this look?")
-        part_colors(row, bubble, DEFAULTS["Bubble"], changed)
+        part_colors(row, bubble, DEFAULTS["Bubble"], changed, self.picker, "Speech bubble: ")
         row = tk.Frame(f); row.pack(fill="x", pady=(10, 0))
         tk.Label(row, text="Squeak:", font=FONT).pack(side="left")
         pitch = tk.StringVar(f, pet.who["squeak"])
@@ -1476,8 +1847,30 @@ class Editor:
             squeak(pet.squeak)
         for t in PITCH:
             tk.Radiobutton(row, text=t, value=t, variable=pitch, font=FONT, command=retune).pack(side="left")
-        tk.Button(row, text="Done", command=w.destroy, padx=14).pack(side="right")
+        tk.Button(row, text="Save", command=self.save, font=BOLD, padx=14).pack(side="right")
         self.refresh()
+
+    def save(self):
+        """Every change is saved as it happens; this makes sure, says so if it failed, and goes back to the list."""
+        from tkinter import messagebox
+        try:
+            self.pet.save()
+        except OSError as e:
+            messagebox.showerror("DeskPets", f"Your pet could not be saved, so this page stays open.\n{e}", parent=self.w)
+            return
+        if self.new and self.pet.hidden and self.pet.has_art:
+            self.pet.show()
+        show_pets(self.w)
+
+    def art(self): return {v: [r[:] for r in self.pet.slot[v]] for v in ("front", "side")} if self.mine else None
+
+    def leave(self):
+        """Leaving with the only pet cleared: give it back its last look."""
+        if self.mine and not self.pet.has_art and not self.pet.hidden and any(p is self.pet for p in self.pet.all):
+            self.pet.slot.update(self.look)
+            save_slots()
+
+    def anything(self): return any(drawn(self.pet.slot[v]) for v in ("front", "side"))
 
     def grid(self, view):
         if self.mine:
@@ -1508,6 +1901,7 @@ class Editor:
         theme()
 
     def toggle(self):
+        self.new = False  # they decided for themselves
         self.pet.show() if self.shown.get() else self.pet.hide()
         self.after_change()  # the last visible pet comes straight back
 
@@ -1516,38 +1910,55 @@ class Editor:
         self.swatch.config(bg=c, activebackground=c)
         if self.tool.get() == "Erase":
             self.tool.set("Draw")
+        self.aim()
 
-    def choose(self):
-        c = ask_color(self.swatch, self.color, "Pick a color")
-        if c:
-            self.use(c)
+    def aim(self):
+        """Point the picker at the drawing colour."""
+        def pick(c, done):
+            self.color = c
+            self.swatch.config(bg=c, activebackground=c)
+            if self.tool.get() == "Erase":
+                self.tool.set("Draw")
+        self.drawing = pick
+        self.picker.aim("Drawing color", self.color, pick)
 
     def recolor(self):
-        old = self.color
-        new = ask_color(self.swatch, old, "Change this color everywhere")
-        if new:
-            self.replace(*([[new if c == old else c for c in row] for row in self.grid(v)] for v in ("front", "side")))
-            self.use(new)
+        """Point the picker at every square of this colour. The squares are noted first, so passing over another colour can't merge the two."""
+        cells = [(v, x, y) for v in self.items for y, row in enumerate(self.grid(v)) for x, c in enumerate(row) if c == self.color]
+        if not cells:
+            return
+        self.moving = False
+        def pick(c, done):
+            if not self.moving:
+                self.remember()
+                self.moving = True
+            for v, x, y in cells:
+                self.pet.slot[v][y][x] = c
+                self.show_cell(v, x, y, c)
+            self.color = c
+            self.swatch.config(bg=c, activebackground=c)
+            if done:
+                self.moving = False
+                self.commit()
+        self.picker.aim("Pick the new color for every matching square", self.color, pick)
 
     def remember(self):
-        self.steps.append({v: [r[:] for r in self.pet.slot[v]] for v in ("front", "side")})
+        self.steps.append(self.art())
         del self.steps[:-50]
 
     def undo(self):
         if self.steps:
             self.pet.slot.update(self.steps.pop())
-            self.commit(); self.refresh()
+            self.commit(); self.refresh(); self.aim()
 
     def replace(self, front, side):
         self.remember()
         self.pet.slot.update(front=front, side=side)
         self.commit(); self.refresh()
 
-    def autofill(self, outline):
-        front, side, pal = TEMPLATES[self.template.get()]
-        if outline:
-            pal = {c: pal["K"] if c == "K" else "#ffffff" for c in pal}
-        self.replace(*([[pal.get(c, ".") for c in row] for row in art] if art else blank() for art in (front, side)))
+    def outline(self):
+        t = template(self.template.get(), outline=True)
+        self.replace(t["front"], t["side"])
 
     def put(self, view, x, y):
         if 0 <= x < N and 0 <= y < N:
@@ -1564,6 +1975,8 @@ class Editor:
         x, y = px // self.cell, py // self.cell
         if not (0 <= x < N and 0 <= y < N):
             return
+        if self.picker.pick is not self.drawing:  # it was colouring something else
+            self.aim()
         self.remember()
         if self.tool.get() == "Fill":
             grid, todo = self.pet.slot[view], [(x, y)]
@@ -1588,10 +2001,15 @@ class Editor:
 
     def commit(self):
         self.last = None
-        save_slots()
-        self.pet.paint()
-        if not self.pet.hidden and not self.pet.has_art:
-            self.pet.hide()  # nothing left to show
+        others = people["Fern"]["given"] or any(p.has_art for p in self.pet.all)
+        if self.pet.has_art or others:
+            save_slots()
+            self.pet.paint()
+            if self.pet.has_art:
+                self.look = self.art()
+            if not self.pet.hidden and not self.pet.has_art:
+                self.pet.hide()  # nothing left to show
+        # else: the only pet was cleared. Its last look stays on the desktop and in the file until something new is drawn.
         self.after_change()
 
 
@@ -1603,14 +2021,21 @@ def start():
     root = tk.Tk()
     root.withdraw()
     os.makedirs(HERE, exist_ok=True)
+    fresh = not any(os.path.exists(p) for p in (SETTINGS, MY_PETS, SECRET))  # the very first start
     load_settings()
     load_slots()
     everyone = []
+    if fresh:
+        for who in people.values():
+            who.update(removed=True, given=False)
+        save_settings()
+        add_braid(root, everyone)
     for key in BUILT_IN:
         if not people[key]["removed"]:
             add_built_in(root, everyone, key)
-    for slot in slots[:MAX_PETS - len(everyone)]:
-        add_drawn(root, everyone, slot)
+    if not fresh:
+        for slot in slots[:MAX_PETS - len(everyone)]:
+            add_drawn(root, everyone, slot)
     ensure_someone(root, everyone)
     inbox = queue.Queue()
     threading.Thread(target=serve, args=(inbox, make_secret()), daemon=True).start()
@@ -1625,6 +2050,9 @@ def start():
                     pet.drop(ask)
         root.after(100, pump)
     pump()
+    if fresh:
+        open_pets(root, everyone)
+        Editor(open_windows["My pets"], everyone[0], welcome=True)
     return root, everyone
 
 

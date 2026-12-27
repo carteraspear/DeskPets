@@ -23,7 +23,7 @@ OutputBaseFilename=DeskPets-Setup
 WizardStyle=modern
 
 [Messages]
-ConfirmUninstall=Remove %1 from this PC?%n%nThis deletes your settings, every pet you drew, the shortcuts and the Claude Code connection. It can't be undone. Pets you exported are kept, so export any you want to save first.
+ConfirmUninstall=Remove %1 from this PC?%n%nThis deletes your settings, every pet you drew, the shortcuts and the connections to AI assistants. It can't be undone. Pets you exported are kept, so export any you want to save first.
 
 [Tasks]
 Name: desktop; Description: "Add a shortcut to the desktop"

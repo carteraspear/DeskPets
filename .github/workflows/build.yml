@@ -24,6 +24,7 @@ jobs:
       - run: python test_share.py
       - run: python test_uninstall.py
       - run: python test_security.py
+      - run: python test_first_run.py
       - run: pyinstaller --noconfirm DeskPets.spec
       - run: python test_exe.py
       - name: Build the installer

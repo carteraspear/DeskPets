@@ -1,6 +1,6 @@
 # DeskPets
 
-Two pixel pets for the Windows desktop. Clamp is a productive binder clip and Fern is a shy fawn with moth wings. They wander along the taskbar, squeak when picked up, fall when dropped, and can relay questions from Claude Code and other AI assistants in a speech bubble.
+Pixel pets for the Windows desktop. You start with Braid, a grey tabby cat, and can recolor Braid or draw your own. Pets wander along the taskbar, squeak when picked up, fall when dropped, enjoy a treat, and can relay questions from Claude Code and other AI assistants in a speech bubble.
 
 ## Install
 
@@ -30,13 +30,10 @@ Which message do you see?
 - **"Windows protected your PC" (SmartScreen).** Click **More info**, then **Run anyway**. You only need to do this once.
 - **Your browser says the file isn't commonly downloaded.** Open the browser's downloads list, find `DeskPets-Setup.exe`, and choose **Keep**.
 - **To skip the SmartScreen message,** right-click `DeskPets-Setup.exe` *before* opening it, choose **Properties**, tick **Unblock**, and click **OK**.
-- **"Smart App Control blocked an app that may be unsafe."** Smart App Control has no "run anyway" button and no way to allow a single app. Please don't turn it off for this: that lowers protection for your whole PC. Run DeskPets with Python instead, as below. It is the same app.
 - **Your antivirus removed it.** Unsigned apps packaged from Python are sometimes flagged by mistake. If you'd rather not add an exception, run it with Python.
 - **A work or school PC blocks it.** Ask whoever manages the PC.
 
 ### Run it with Python instead
-
-This works with Smart App Control on, because Python itself is signed.
 
 1. Install Python 3.12 or later from [python.org](https://www.python.org/downloads/). Tick **Add python.exe to PATH** in the installer.
 2. On this page, choose **Code**, then **Download ZIP**, and extract it.
@@ -53,18 +50,22 @@ There is nothing else to install.
 Right-click a pet for its menu:
 
 - **Settings:** start with Windows, squeak, walk around, minutes to wait for an answer, connect an AI assistant, uninstall.
-- **My pets:** up to five pets. Create one from a template or from scratch, and change names, personalities, phrases, colors, speech bubbles and squeaks. **Export** saves a pet you drew as a `.deskpet` file to share, and **Import a pet** adds one from a file.
+- **My pets:** up to five pets. Create one from a template or from scratch, and change names, personalities, phrases, colors, speech bubbles and squeaks. Drawing saves as you go. **Export** saves a pet as a `.deskpet` file to share. **Import a pet** adds one from a `.deskpet` file, or turns a picture (PNG, BMP, GIF, JPG, TIFF or ICO) into a pet. Small pixel art on a plain or see-through background works best.
 
 ## Uninstall
 
-Right-click a pet, choose **Settings**, then **Uninstall DeskPets**. It asks first, then removes your settings, the pets you drew, the shortcuts, the Claude Code connection and the program. Removing DeskPets from Windows Settings, under **Apps**, does the same. Pets you exported are kept. If you run it from a Git copy of this project, the project folder stays.
+Right-click a pet, choose **Settings**, then **Uninstall DeskPets**. It asks first, then removes your settings, the pets you drew, the shortcuts, the connections to AI assistants and the program. Removing DeskPets from Windows Settings, under **Apps**, does the same. Pets you exported are kept. If you run it from a Git copy of this project, the project folder stays.
 
 ## Connect an AI assistant
 
 Go to **Settings**, then **Connect an AI assistant**.
 
-- **Claude Code:** click **Connect**. Clamp asks multiple-choice questions, and Fern asks when a reply ends in a question. With the pets closed, or with no answer in time, Claude Code asks as usual.
-- **Any other assistant that can run commands:** copy the instructions shown there and paste them into your assistant. The command prints your answer, or exits with code 1 when nobody answered. With the Python version it looks like this:
+- **Claude Code, ChatGPT (Codex), Gemini (Gemini CLI and Antigravity) and GitHub Copilot CLI:** click **Connect**. For Claude Code this adds two hooks to its settings. For the others it adds a marked block to the instructions file they read, and **Disconnect** removes only that block.
+- **Cursor, Copilot in VS Code, Windsurf, Cline, opencode and others:** pick yours from the list, copy the instructions and paste them where it says.
+
+The assistant has to be able to run commands on your PC, so the ChatGPT and Gemini websites and phone apps can't reach your pets. With the pets closed, or with no answer in time, the assistant asks in its own app as usual. Clicking the flower on a question does the same.
+
+The command prints your answer, or exits with code 1 when nobody answered. With the Python version it looks like this:
 
 ```
 python pets.py --ask "Deploy now?" --option "Yes" --option "Later" --from "My assistant"
@@ -89,6 +90,7 @@ python test_pets.py
 python test_share.py
 python test_uninstall.py
 python test_security.py
+python test_first_run.py
 pyinstaller DeskPets.spec
 python test_exe.py
 ```
