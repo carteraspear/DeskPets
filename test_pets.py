@@ -46,7 +46,11 @@ two = {"questions": [
         {"label": "SQLite", "description": "One file, nothing to install"}, {"label": "Postgres", "description": "A server, better for many users"}]},
     {"question": "Which extras? \u00e9", "header": "X", "multiSelect": True, "options": [{"label": "Logs", "description": ""}, {"label": "Tests", "description": ""}]}]}
 p = run_hook({"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion", "tool_input": two, "cwd": "C:/x/demo"})
-wait(lambda: clamp.shown); shot(clamp, "shot-clamp.png"); click(clamp, "SQLite")
+wait(lambda: clamp.shown); shot(clamp, "shot-clamp.png")
+def spoken(w): b = pets.ctypes.create_unicode_buffer(200); pets.ctypes.windll.user32.GetWindowTextW(pets.wintypes.HWND(w.winfo_id()), b, 200); return b.value
+names = {spoken(w) for w in widgets(clamp.bubble.win)}  # what a screen reader gets
+assert {"Which database?", "SQLite. One file, nothing to install", "Type your own answer", "Send"} <= names, names
+click(clamp, "SQLite")
 for w in widgets(clamp.bubble.win):
     if isinstance(w, tkinter.Checkbutton): w.invoke()
     if isinstance(w, tkinter.Entry): w.insert(0, "Docs")

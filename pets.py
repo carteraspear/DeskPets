@@ -941,6 +941,7 @@ class Bubble:
                 b.pack(fill="x", pady=3)
             label("Or type your own answer:", ("Segoe UI", 8))
             entry = tk.Entry(box, font=("Segoe UI", 10), width=36, relief="solid", bd=1)
+            entry.spoken = "Type your own answer"
             entry.pack(fill="x", pady=2)
             entry.bind("<Button-1>", lambda e: entry.focus_force())
             def send(_=None):
@@ -963,7 +964,11 @@ class Bubble:
         self.canvas.tag_bind("flower", "<Leave>", lambda e: self.canvas.config(cursor=""))
         self.tx = None
         self.place(pet)
+        w.title(f"{who}: {text}")
         w.deiconify()
+        if q:  # screen readers announce this as an alert, by the title above
+            w.update_idletasks()
+            ctypes.windll.user32.NotifyWinEvent(2, wintypes.HWND(int(w.wm_frame(), 16)), 0, 0)
 
     def place(self, pet):
         l, t, r, b = pet.area()
@@ -2047,6 +2052,16 @@ class Editor:
         self.after_change()
 
 
+def name_for_reader(e):
+    """Tk tells screen readers nothing, but Windows reads a control's window text, so copy the label there.
+    ponytail: text changed while showing is copied when the control is next focused or hovered."""
+    try:
+        text = getattr(e.widget, "spoken", None) or e.widget.cget("text")
+        ctypes.windll.user32.SetWindowTextW(wintypes.HWND(e.widget.winfo_id()), str(text).replace("\n", ". "))
+    except (tk.TclError, AttributeError):
+        pass  # a frame or canvas: nothing to say
+
+
 def start():
     """Build the pets; returns (root, list of pets)."""
     global tk
@@ -2054,6 +2069,8 @@ def start():
     ctypes.windll.shcore.SetProcessDpiAwareness(1)
     root = tk.Tk()
     root.withdraw()
+    for event in ("<Map>", "<FocusIn>", "<Enter>"):
+        root.bind_all(event, name_for_reader, add="+")
     os.makedirs(HERE, exist_ok=True)
     fresh = not any(os.path.exists(p) for p in (SETTINGS, MY_PETS, SECRET))  # the very first start
     load_settings()
