@@ -271,7 +271,8 @@ p = run_hook(STOP); wait(lambda: fern.shown); answers.append(True); crosses()[0]
 assert everyone[0] is clamp and clamp.shown and mw["bg"] == pets.DEFAULTS["Clamp"]["Body"]; click(clamp, "Yes"); assert result(p)
 pets.people["Fern"]["removed"] = False; pets.load_settings(); assert pets.people["Fern"]["removed"]
 clamp.hide(); p = run_hook(STOP); wait(lambda: pet.shown); click(pet, "Yes"); assert result(p)  # drawn pets answer too
-button(mw, "Bring back Fern").invoke(); fern = everyone[0]; assert fern.key == "Fern" and mw["bg"] == pets.DEFAULTS["Fern"]["Fur"]
+assert not any("Bring back" in b["text"] for b in widgets(mw) if b.winfo_class() == "Button")  # removed means removed
+pets.add_built_in(root, everyone, "Fern"); pets.save_settings(); pets.show_pets(mw); fern = everyone[0]; assert fern.key == "Fern" and mw["bg"] == pets.DEFAULTS["Fern"]["Fur"]
 # erasing the only visible drawing brings somebody back
 for k in (fern, clamp): k.hide()
 pets.Editor(mw, pet); confirm("Clear"); assert pet.hidden and not fern.hidden

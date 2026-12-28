@@ -1666,8 +1666,7 @@ def show_pets(w):
         box.selection_clear()
         pet.chat()
     def delete(pet):
-        lost = "Its drawing will be gone for good." if isinstance(pet, Custom) else "You can bring this one back later from this screen."
-        if messagebox.askyesno("DeskPets", f"Are you sure you want to delete {pet.name}?\n{lost}", parent=w, icon="warning", default="no"):
+        if messagebox.askyesno("DeskPets", f"Are you sure you want to delete {pet.name}?\nThis can't be undone. To keep a copy, export {pet.name} first.", parent=w, icon="warning", default="no"):
             pet.remove()
             show_pets(w)
     kinds = [("DeskPets design", "*.deskpet")]
@@ -1719,15 +1718,8 @@ def show_pets(w):
         used = {p.name for p in pets}
         slots.append(new_slot(next(n for n in (f"My pet {i}" for i in range(1, 99)) if n not in used)))
         Editor(w, add_drawn(pets[0].root, pets, slots[-1]), new=True)
-    def restore(key):
-        add_built_in(pets[0].root, pets, key).say("I'm back!")
-        save_settings()
-        show_pets(w)
     tk.Button(bottom, text="Create a new pet", command=create, font=BOLD, padx=8, state=room).pack(side="left")
     tk.Button(bottom, text="Import a pet", command=import_, font=FONT, padx=6, state=room).pack(side="left", padx=(6, 0))
-    for key, who in people.items():
-        if who["removed"] and who["given"]:
-            tk.Button(bottom, text=f"Bring back {who['name']}", command=lambda k=key: restore(k), font=FONT, padx=6, state=room).pack(side="left", padx=(6, 0))
     tk.Label(bottom, text=f"{len(pets)} of {MAX_PETS} pets", font=FONT).pack(side="left", padx=8)
 
     last = tk.Frame(f)
