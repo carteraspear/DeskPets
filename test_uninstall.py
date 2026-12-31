@@ -7,8 +7,8 @@ import json, os, sys
 sys.path.insert(0, sys.argv[1]); import pets, tkinter
 from tkinter import messagebox
 home = os.environ["USERPROFILE"]
-for path in (pets.HERE, pets.STARTUP, pets.CLAUDE, pets.tempfile.gettempdir()): assert os.path.abspath(path).startswith(home), path
-os.makedirs(os.path.dirname(pets.STARTUP)); os.makedirs(os.path.join(home, "Desktop")); os.makedirs(os.path.dirname(pets.CLAUDE))
+for path in (pets.HERE, pets.DATA, pets.STARTUP, pets.CLAUDE, pets.SOUNDS): assert os.path.abspath(path).startswith(home), path
+os.makedirs(os.path.dirname(pets.STARTUP)); os.makedirs(os.path.join(home, "Desktop"), exist_ok=True); os.makedirs(os.path.dirname(pets.CLAUDE))
 for p in (pets.STARTUP, pets.SHORTCUT, os.path.join(home, "Desktop", "DeskPets.lnk")): open(p, "w").close()
 json.dump({"theme": "dark"}, open(pets.CLAUDE, "w"))
 root, everyone = pets.start(); pets.save_settings(); pets.save_slots(); pets.connect_claude(True)
@@ -22,12 +22,12 @@ messagebox.showwarning = lambda t, m, **k: sys.exit(m)
 b.invoke(); assert json.load(open(pets.CLAUDE)) == {"theme": "dark"}
 '''
 def run(git):
-    home = os.path.realpath(tempfile.mkdtemp()); app = os.path.join(home, "Desk Pets"); os.makedirs(app); os.makedirs(os.path.join(home, "Temp"))
+    home = os.path.realpath(tempfile.mkdtemp(dir=None if sys.platform == "win32" else "/tmp")); app = os.path.join(home, "Desk Pets"); os.makedirs(app); os.makedirs(os.path.join(home, "Temp"))
     for n in os.listdir(here):
         if n.endswith((".py", ".md", ".spec", ".iss")) or n in (".gitignore", "LICENSE"): shutil.copy2(os.path.join(here, n), app)
     if git: os.makedirs(os.path.join(app, ".git"))
     keep = os.path.join(app, "my thesis.txt"); open(keep, "w").close()
-    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
+    env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CONFIG_DIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME")}
     env.update(USERPROFILE=home, HOME=home, APPDATA=os.path.join(home, "AppData"), TEMP=os.path.join(home, "Temp"), TMP=os.path.join(home, "Temp"),
                USER="uninstall%d" % git, LOGNAME="uninstall%d" % git)
     p = subprocess.run([sys.executable, "-c", CODE, app], env=env, capture_output=True, text=True, timeout=40)

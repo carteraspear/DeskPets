@@ -1,7 +1,7 @@
-name: Build and test DeskPets.exe
+name: Build and test DeskPets
 on:
   push:
-    branches: [main]
+    branches: [main, mac-linux]
     tags: ["v*"]
   workflow_dispatch:
 permissions: {}
@@ -43,9 +43,79 @@ jobs:
             DeskPets-Setup.exe
             DeskPets-Setup.exe.sha256
           if-no-files-found: error
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq xvfb openbox python3-tk python3-pil libxinerama1 desktop-file-utils
+      - name: Test on a pretend screen
+        run: |
+          xvfb-run -a -s "-screen 0 1600x1000x24" sh -c 'openbox & sleep 2; for t in pets share uninstall security first_run; do echo "$t"; /usr/bin/python3 test_$t.py || exit 1; done'
+      - run: /usr/bin/python3 build_linux.py "$TAG"
+        env:
+          TAG: ${{ github.ref_name }}
+      - run: xvfb-run -a -s "-screen 0 1600x1000x24" sh -c 'openbox & sleep 2; exec /usr/bin/python3 test_install_linux.py'
+      - run: sha256sum deskpets.deb | tee deskpets.deb.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: DeskPets-linux
+          path: deskpets.deb*
+          if-no-files-found: error
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: macos-latest, chip: Apple}
+          - {os: macos-15-intel, chip: Intel}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      DMG: DeskPets-Mac-${{ matrix.chip }}.dmg
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - run: pip install pyinstaller==6.22.3 pillow
+      - run: python test_pets.py --shots
+      - run: python test_share.py --shots
+      - run: python test_uninstall.py
+      - run: python test_security.py
+      - run: python test_first_run.py --shots
+      - name: Build the app and its disk image
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          export VERSION=$(echo "$TAG" | grep -E '^v[0-9.]+$' | tr -d v)
+          python build_linux.py icon
+          pyinstaller --noconfirm DeskPets.spec
+          mkdir image && cp -R dist/DeskPets.app image/ && ln -s /Applications image/Applications
+          hdiutil create -quiet -volname DeskPets -srcfolder image -format UDZO "$DMG"
+          shasum -a 256 "$DMG" | tee "$DMG.sha256"
+      - run: python test_install_mac.py "$DMG" --shots
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: screenshots-${{ matrix.chip }}
+          path: shot-*.png
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: DeskPets-mac-${{ matrix.chip }}
+          path: DeskPets-Mac-*.dmg*
+          if-no-files-found: error
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, linux, mac]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -53,8 +123,10 @@ jobs:
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: DeskPets
-      - run: gh release create "$TAG" DeskPets-Setup.exe DeskPets-Setup.exe.sha256 --repo "$REPO" --title "DeskPets $TAG" --notes "Download DeskPets-Setup.exe and open it to install. If Windows warns you, see the README."
+          pattern: DeskPets*
+          merge-multiple: true
+      - run: |
+          gh release create "$TAG" DeskPets-Setup.exe* deskpets.deb* DeskPets-Mac-*.dmg* --repo "$REPO" --title "DeskPets $TAG" --notes "Windows: DeskPets-Setup.exe. Linux Mint, Ubuntu and Debian: deskpets.deb. Mac: the Apple or Intel .dmg. If your computer warns you, see the README."
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}

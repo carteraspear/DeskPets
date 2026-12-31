@@ -4,17 +4,29 @@
   python  pets.py --ask "Question?" [--option A --option B] [--from Name]
                           for any other assistant: prints the answer, or exits with code 1
 """
-import argparse, colorsys, ctypes, getpass, itertools, json, math, os, queue, random, re, shutil, struct, subprocess, sys, tempfile, threading, time, wave, winsound
+import argparse, colorsys, ctypes, functools, getpass, itertools, json, math, os, queue, random, re, shlex, shutil, struct, subprocess, sys, tempfile, threading, time, wave
 from ctypes import wintypes
 from multiprocessing import AuthenticationError
 from multiprocessing.connection import Client, Listener, answer_challenge, deliver_challenge
 
-PIPE = r"\\.\pipe\DeskPets-" + getpass.getuser()
-FROZEN = getattr(sys, "frozen", False)  # running as the packaged DeskPets.exe
-HERE = os.path.expandvars(r"%APPDATA%\DeskPets") if FROZEN else os.path.dirname(os.path.abspath(__file__))  # settings and drawings
+WIN, MAC = sys.platform == "win32", sys.platform == "darwin"
+LINUX = not WIN and not MAC
+if WIN:
+    import winsound
+else:
+    import fcntl
+FROZEN = getattr(sys, "frozen", False)  # running as the packaged program
+PACKAGED = LINUX and os.path.abspath(__file__).startswith("/usr/")  # installed from the .deb
+DATA = (os.path.expandvars(r"%APPDATA%\DeskPets") if WIN else os.path.expanduser("~/Library/Application Support/DeskPets") if MAC
+        else os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "DeskPets"))
+HERE = DATA if FROZEN or PACKAGED else os.path.dirname(os.path.abspath(__file__))  # settings and drawings
+PIPE = r"\\.\pipe\DeskPets-" + getpass.getuser() if WIN else os.path.join(DATA, getpass.getuser() + ".sock")
+PIPE_KIND = "AF_PIPE" if WIN else "AF_UNIX"
+QUIET = dict(creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+PLACE = "this PC" if WIN else "this Mac" if MAC else "this computer"
 SECRET = os.path.join(HERE, "pipe.key")  # proves to each side of the pipe that the other belongs to this user
 POWERSHELL = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-KEY = "#ff00ff"  # transparent colour
+KEY = "systemTransparent" if MAC else "#ff00ff" if WIN else "#262230"  # transparent colour; on Linux the edges are cut instead, so match the outline
 
 
 # ---- hook side ----
@@ -40,7 +52,7 @@ def make_secret():
     try:
         return read_secret()
     except (OSError, ValueError):
-        with open(SECRET, "wb") as f:
+        with os.fdopen(os.open(SECRET, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0), 0o600), "wb") as f:  # only this user may read it
             f.write(os.urandom(32))
         return read_secret()
 
@@ -48,7 +60,7 @@ def make_secret():
 def relay(data, stop, who):
     """Show questions on the pets and return the answers, or None. Raises when the pets are not running."""
     load_settings()
-    with Client(PIPE, "AF_PIPE", authkey=read_secret()) as c:
+    with Client(PIPE, PIPE_KIND, authkey=read_secret()) as c:
         c.send_bytes(json.dumps({"input": data, "stop": stop, "from": who}).encode())
         if not c.poll(options["WaitMinutes"] * 60):  # then the assistant asks in its own app
             return None
@@ -133,7 +145,11 @@ def serve(inbox, secret):
         except (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError, AuthenticationError):
             if ask:  # Windows reports a departed hook as a broken pipe
                 inbox.put(("drop", ask))
-    with Listener(PIPE, "AF_PIPE") as srv:
+    if not WIN:
+        os.makedirs(os.path.dirname(PIPE), mode=0o700, exist_ok=True)
+        if os.path.exists(PIPE):
+            os.remove(PIPE)  # left behind by a crash: only one copy of the pets runs at a time
+    with Listener(PIPE, PIPE_KIND) as srv:
         while True:
             try:
                 conn = srv.accept()
@@ -146,14 +162,147 @@ class _Monitor(ctypes.Structure):
     _fields_ = [("size", ctypes.c_ulong), ("full", ctypes.c_long * 4), ("work", ctypes.c_long * 4), ("flags", ctypes.c_ulong)]
 
 
+class _XScreen(ctypes.Structure):
+    _fields_ = [("number", ctypes.c_int)] + [(n, ctypes.c_short) for n in "xywh"]
+
+
+class _XRect(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_short), ("y", ctypes.c_short), ("w", ctypes.c_ushort), ("h", ctypes.c_ushort)]
+
+
+class _NSRect(ctypes.Structure):
+    _fields_ = [(n, ctypes.c_double) for n in "xywh"]
+
+
+class X11:
+    """The few things Tk can't do on Linux: windows with a shape, and where the panels are."""
+    def __init__(self):
+        P, L, I = ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int
+        self.x, self.ext = ctypes.CDLL("libX11.so.6"), ctypes.CDLL("libXext.so.6")
+        for f, result, *args in ((self.x.XOpenDisplay, P, ctypes.c_char_p), (self.x.XDefaultRootWindow, L, P), (self.x.XInternAtom, L, P, ctypes.c_char_p, I),
+                                 (self.x.XFree, I, P), (self.x.XFlush, I, P), (self.x.XGetDefault, ctypes.c_char_p, P, ctypes.c_char_p, ctypes.c_char_p),
+                                 (self.x.XGetWindowProperty, I, P, L, L, ctypes.c_long, ctypes.c_long, I, L, P, P, P, P, P),
+                                 (self.x.XQueryTree, I, P, L, P, P, P, P), (self.x.XDisplayWidth, I, P, I), (self.x.XDisplayHeight, I, P, I),
+                                 (self.ext.XShapeCombineRectangles, None, P, L, I, I, I, P, I, I, I)):
+            f.restype, f.argtypes = result, args
+        self.d = self.x.XOpenDisplay(None)
+        if not self.d:
+            raise OSError("no X display")
+        self.root = self.x.XDefaultRootWindow(self.d)
+
+    def numbers(self, name):
+        """A property of the desktop, as a list of numbers; empty when the window manager doesn't set it."""
+        kind, size, n, more, data = ctypes.c_ulong(), ctypes.c_int(), ctypes.c_ulong(), ctypes.c_ulong(), ctypes.c_void_p()
+        ref = ctypes.byref
+        if self.x.XGetWindowProperty(self.d, self.root, self.x.XInternAtom(self.d, name.encode(), 0), 0, 1024, 0, 0, ref(kind), ref(size), ref(n), ref(more), ref(data)) or not data:
+            return []
+        found = list((ctypes.c_long * n.value).from_address(data.value)) if size.value == 32 else []
+        self.x.XFree(data)
+        return found
+
+    def monitors(self):
+        """left, top, right, bottom of every monitor."""
+        whole = [(0, 0, self.x.XDisplayWidth(self.d, 0), self.x.XDisplayHeight(self.d, 0))]
+        try:
+            query = ctypes.CDLL("libXinerama.so.1").XineramaQueryScreens
+        except OSError:
+            return whole
+        n = ctypes.c_int()
+        query.restype, query.argtypes = ctypes.POINTER(_XScreen), [ctypes.c_void_p, ctypes.c_void_p]
+        found = query(self.d, ctypes.byref(n))
+        boxes = [(m.x, m.y, m.x + m.w, m.y + m.h) for m in found[:n.value]] if found else []
+        if found:
+            self.x.XFree(found)
+        return boxes or whole
+
+    def areas(self):
+        """The monitors without their panels."""
+        desk = (self.numbers("_NET_CURRENT_DESKTOP") or [0])[0]
+        four = lambda v: [(v[i], v[i + 1], v[i] + v[i + 2], v[i + 1] + v[i + 3]) for i in range(0, len(v) - 3, 4)]
+        each = four(self.numbers(f"_GTK_WORKAREAS_D{desk}"))  # Cinnamon and GNOME give one per monitor
+        if each:
+            return each
+        whole = four(self.numbers("_NET_WORKAREA"))  # others give one box around all monitors
+        if not whole:
+            return self.monitors()
+        w = whole[desk] if desk < len(whole) else whole[0]
+        cut = [(max(l, w[0]), max(t, w[1]), min(r, w[2]), min(b, w[3])) for l, t, r, b in self.monitors()]
+        return [c for c in cut if c[2] > c[0] and c[3] > c[1]] or [w]
+
+    def shape(self, win):
+        """Show only the parts of a window listed in win.parts."""
+        win.winfo_pointerx()  # waits until the server knows the window
+        top, root, parent, kids, n = win.winfo_id(), ctypes.c_ulong(), ctypes.c_ulong(), ctypes.c_void_p(), ctypes.c_uint()
+        while self.x.XQueryTree(self.d, top, ctypes.byref(root), ctypes.byref(parent), ctypes.byref(kids), ctypes.byref(n)):
+            if kids:
+                self.x.XFree(kids)
+            if parent.value in (0, root.value):
+                break
+            top = parent.value
+        rects = (_XRect * len(win.parts))(*win.parts)
+        self.ext.XShapeCombineRectangles(self.d, top, 0, 0, 0, rects, len(rects), 0, 0)
+        self.x.XFlush(self.d)
+
+
+@functools.lru_cache(None)
+def x11(): return X11()
+
+
+def mac_areas():
+    """Every screen without the menu bar and the Dock, measured from the top left as Tk does."""
+    o, P = ctypes.CDLL("/usr/lib/libobjc.A.dylib"), ctypes.c_void_p
+    o.objc_getClass.restype = o.sel_registerName.restype = P
+    o.objc_getClass.argtypes = o.sel_registerName.argtypes = [ctypes.c_char_p]
+    def send(to, name, result=P, *args):
+        big = result is _NSRect and os.uname().machine == "x86_64"
+        f = ctypes.CFUNCTYPE(result, P, P, *[ctypes.c_ulong] * len(args))(ctypes.cast(o.objc_msgSend_stret if big else o.objc_msgSend, P).value)
+        return f(to, o.sel_registerName(name), *args)
+    screens = send(o.objc_getClass(b"NSScreen"), b"screens")
+    each = [send(screens, b"objectAtIndex:", P, i) for i in range(send(screens, b"count", ctypes.c_ulong))]
+    top = send(each[0], b"frame", _NSRect).h
+    boxes = [send(s, b"visibleFrame", _NSRect) for s in each]
+    return [(round(b.x), round(top - b.y - b.h), round(b.x + b.w), round(top - b.y)) for b in boxes]
+
+
+@functools.lru_cache(1)
+def areas(moment):
+    return mac_areas() if MAC else x11().areas()
+
+
 def work_area(x, y):
     """left, top, right, bottom of the screen nearest to (x, y), minus the taskbar."""
+    if not WIN:
+        far = lambda a: max(a[0] - x, 0, x - a[2]) + max(a[1] - y, 0, y - a[3])
+        return min(areas(int(time.time()) // 2), key=far)  # looked up again every two seconds
     u = ctypes.windll.user32
     u.MonitorFromPoint.argtypes, u.MonitorFromPoint.restype = [wintypes.POINT, ctypes.c_ulong], ctypes.c_void_p
     u.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
     m = _Monitor(size=ctypes.sizeof(_Monitor))
     u.GetMonitorInfoW(u.MonitorFromPoint(wintypes.POINT(int(x), int(y)), 2), ctypes.byref(m))
     return tuple(m.work)
+
+
+def bare(w):
+    """No title bar, always on top, and see-through where nothing is drawn."""
+    if MAC:  # overrideredirect windows can't be typed in on a Mac
+        w.tk.call("::tk::unsupported::MacWindowStyle", "style", w, "plain", "none")
+        w.attributes("-topmost", True, "-transparent", True)
+        return
+    w.overrideredirect(True)
+    w.attributes("-topmost", True)
+    if WIN:
+        w.attributes("-transparentcolor", KEY)
+    else:
+        w.parts = []
+        w.bind("<Map>", lambda e: e.widget is w and w.parts and x11().shape(w))
+
+
+def cut_out(w, parts):
+    """On Linux, trim the window to these boxes (x, y, width, height). Windows and Macs do it by colour."""
+    if LINUX and parts is not w.parts:
+        w.parts = parts
+        if w.winfo_ismapped():
+            x11().shape(w)
 
 
 # What a pet says when clicked. Add lines or whole personalities here; the Appearance window picks them up.
@@ -307,7 +456,9 @@ def picture(root, rows, pal, zoom):
         for x, c in enumerate(row):
             if c != ".":
                 img.put(pal[c], (x, y))
-    return img.zoom(zoom)
+    img = img.zoom(zoom)
+    img.parts = [(x * zoom, y * zoom, zoom, zoom) for y, row in enumerate(rows) for x, c in enumerate(row) if c != "."]
+    return img
 
 
 # ---- pets the user draws ----
@@ -366,10 +517,28 @@ def import_pet(path):
 
 
 PICTURES = "*.png *.bmp *.gif *.jpg *.jpeg *.tif *.tiff *.ico"
+if LINUX:
+    PICTURES += " " + PICTURES.upper()  # file names are case-sensitive there
 
 
 def read_picture(path, limit=240):
-    """Rows of (r, g, b, a) from any picture Windows can open, thinned to at most `limit` squares a side."""
+    """Rows of (r, g, b, a) from any common picture, thinned to at most `limit` squares a side."""
+    if not WIN:
+        try:
+            from PIL import Image
+        except ImportError:
+            raise ValueError("Opening pictures needs Pillow. Install it with: pip install Pillow")
+        try:
+            with Image.open(path, formats=["PNG", "BMP", "GIF", "JPEG", "TIFF", "ICO"]) as im:
+                w, h = im.size
+                if w * h <= 40_000_000:
+                    px = im.convert("RGBA").load()
+        except Exception:  # Pillow raises many kinds for a damaged file
+            raise ValueError("This isn't a picture DeskPets can open, or the file is damaged.")
+        if not 0 < w * h <= 40_000_000:
+            raise ValueError("This picture is too big. Use one under 40 megapixels.")
+        step = max(1, w / limit, h / limit)
+        return [[px[int((i + 0.5) * step), int((j + 0.5) * step)] for i in range(max(1, int(w / step)))] for j in range(max(1, int(h / step)))]
     g, P = ctypes.windll.gdiplus, ctypes.c_void_p
     class Data(ctypes.Structure):
         _fields_ = [("w", ctypes.c_uint), ("h", ctypes.c_uint), ("stride", ctypes.c_int), ("format", ctypes.c_int), ("scan", P), ("reserved", P)]
@@ -475,6 +644,27 @@ def save_slots():
     os.replace(MY_PETS + ".tmp", MY_PETS)
 
 
+SOUNDS = tempfile.gettempdir() if WIN else DATA  # /tmp is shared with other users
+
+
+playing = None
+
+
+def play(path):
+    """Play a sound without waiting for it, or stop with None. Only one plays at a time."""
+    if WIN:
+        try:
+            winsound.PlaySound(path, winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT if path else 0)
+        except RuntimeError:
+            pass  # no sound device
+        return
+    global playing
+    if playing and playing.poll() is None:
+        playing.terminate()
+    player = next((p for p in (["afplay"], ["paplay"], ["pw-play"], ["aplay", "-q"]) if shutil.which(p[0])), None)
+    playing = subprocess.Popen([*player, path], **QUIET) if player and path else None
+
+
 def make_squeak(name, pitch):
     """Write a short two-chirp squeak and return its path."""
     rate, samples, phase = 22050, [], 0
@@ -485,7 +675,7 @@ def make_squeak(name, pitch):
             phase += 2 * math.pi * pitch * (low + (high - low) * math.sin(math.pi * t)) / rate
             loud = math.sin(math.pi * t) * 0.25 if low else 0
             samples.append(int(32767 * loud * (math.sin(phase) + 0.3 * math.sin(2 * phase)) / 1.3))
-    path = os.path.join(tempfile.gettempdir(), f"deskpets-{name}.wav")
+    path = os.path.join(SOUNDS, f"deskpets-{name}.wav")
     with wave.open(path, "wb") as f:
         f.setnchannels(1); f.setsampwidth(2); f.setframerate(rate)
         f.writeframes(struct.pack(f"<{len(samples)}h", *samples))
@@ -494,10 +684,7 @@ def make_squeak(name, pitch):
 
 def squeak(path):
     if options["Squeak"]:
-        try:
-            winsound.PlaySound(path, winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
-        except RuntimeError:
-            pass  # no sound device
+        play(path)
 
 
 FLOWER = [
@@ -613,7 +800,7 @@ class Pet:
         for i, rows in enumerate(walk):
             self.art["right%d" % i], self.art["left%d" % i] = rows, [r[::-1] for r in rows]
         self.win = w = tk.Toplevel(root, bg=KEY)
-        w.title(self.name); w.overrideredirect(True); w.attributes("-topmost", True, "-transparentcolor", KEY)
+        w.title(self.name); bare(w)
         self.pic = tk.Label(w, bg=KEY, bd=0)
         self.pic.pack()
         self.paint()
@@ -624,7 +811,8 @@ class Pet:
         self.queue, self.shown, self.bubble, self.bubble_ticks = [], None, None, 0
         self.grab, self.moved, self.hidden, self.all, self.treat_until = None, False, False, [self], 0
         self.menu = tk.Menu(w, tearoff=0)
-        self.pic.bind("<Button-3>", self.popup)
+        for click in ("<Button-2>", "<Control-Button-1>") if MAC else ("<Button-3>",):
+            self.pic.bind(click, self.popup)
         self.pic.bind("<Button-1>", self.press)
         self.pic.bind("<B1-Motion>", self.drag)
         self.pic.bind("<ButtonRelease-1>", self.release)
@@ -645,7 +833,11 @@ class Pet:
         same = {c: c for rows in frames.values() for r in rows for c in r}
         self.img = {k: picture(self.root, rows, same, self.px) for k, rows in frames.items()}
         self.add_treats()
-        self.pic.config(image=self.img["open"])
+        self.wear("open")
+
+    def wear(self, look):
+        self.pic.config(image=self.img[look])
+        cut_out(self.win, self.img[look].parts)
 
     def original(self, frame):
         pal = palette(self.key)
@@ -700,6 +892,7 @@ class Pet:
         x, y = self.mouth()
         for k in ("open", "shut"):
             img = self.img["treat " + k] = self.img[k].copy()
+            img.parts = self.img[k].parts + [(cx * self.px, cy * self.px, self.px, self.px) for cx, cy in ((x - 1, y), (x, y), (x + 1, y), (x, y + 1))]
             for cx, cy, c in ((x - 1, y, "#ff8fc0"), (x, y, "#ff8fc0"), (x + 1, y, "#ff8fc0"), (x, y + 1, "#7a4a28")):
                 img.put(c, to=(cx * self.px, cy * self.px, (cx + 1) * self.px, (cy + 1) * self.px))
 
@@ -794,7 +987,10 @@ class Pet:
                 self.x += max(1, self.px // 2) * way
                 bob = self.hop and self.tick % 8 < 4
                 look = ("right" if way > 0 else "left") + str(self.tick // 4 % 2)
-        self.pic.config(image=self.img["treat " + look if eating else look])
+        self.wear("treat " + look if eating else look)
+        if LINUX and self.tick % 20 == 0 and not self.menu.winfo_ismapped():  # some window managers let others cover the pets
+            for w in (self.win, self.bubble and self.bubble.win):
+                w and w.lift()
         self.win.geometry(f"+{self.x}+{self.y - (self.px if bob else 0)}")
         if self.bubble and not self.shown:
             self.bubble_ticks -= 1
@@ -897,7 +1093,7 @@ class Custom(Pet):
         front, right, left = make(front), make(side), make([r[::-1] for r in side])
         self.img = {"open": front, "shut": front, "right0": right, "right1": right, "left0": left, "left1": left}
         self.add_treats()
-        self.pic.config(image=front)
+        self.wear("open")
 
     def hide(self):
         self.slot["shown"] = False
@@ -910,6 +1106,15 @@ class Custom(Pet):
         super().show()
 
 
+def outline_parts(pts, edge):
+    """A polygon as one box per row of pixels, grown by the width of its outline."""
+    corners, parts = list(zip(pts[::2], pts[1::2])), []
+    for y in range(int(min(pts[1::2])), int(max(pts[1::2])) + 1):
+        xs = sorted(x0 + (y + 0.5 - y0) * (x1 - x0) / (y1 - y0) for (x0, y0), (x1, y1) in zip(corners, corners[1:] + corners[:1]) if (y0 <= y + 0.5) != (y1 <= y + 0.5))
+        parts += [(max(0, int(a) - edge), max(0, y - edge), int(b) - int(a) + 2 * edge + 1, 2 * edge + 1) for a, b in zip(xs[::2], xs[1::2])]
+    return parts
+
+
 class Bubble:
     # ponytail: no scrolling; four options with very long descriptions could run past a small screen.
     def __init__(self, pet, who, text, q=None, answer=None, skip=None):
@@ -919,19 +1124,19 @@ class Bubble:
         bg = self.bg = chosen["Background"]
         fg = text_on(bg)
         self.win = w = tk.Toplevel(pet.root, bg=KEY)
-        w.withdraw(); w.overrideredirect(True); w.attributes("-topmost", True, "-transparentcolor", KEY)
+        w.withdraw(); bare(w)
         self.canvas = tk.Canvas(w, bg=KEY, highlightthickness=0)
         self.canvas.pack()
         box = tk.Frame(self.canvas, bg=bg)
         def label(t, font, width=wrap):
             tk.Label(box, text=t, font=font, fg=fg, bg=bg, wraplength=width, justify="left").pack(anchor="w", pady=2)
-        label(who, ("Segoe UI", 8, "bold"), wrap - int(30 * u))  # leaves room for the flower
-        label(text, ("Segoe UI", 10, "bold" if q else "normal"))
+        label(who, (FACE, 8, "bold"), wrap - int(30 * u))  # leaves room for the flower
+        label(text, (FACE, 10, "bold" if q else "normal"))
         if q:
             checks = []
             for o in q.get("options") or []:
                 t = o["label"] + ("\n" + o["description"] if o.get("description") else "")
-                style = dict(text=t, font=("Segoe UI", 10), wraplength=wrap - 30, justify="left", anchor="w", relief="solid", bd=1, bg="#fffdf0", fg="black")
+                style = dict(text=t, font=(FACE, 10), wraplength=wrap - 30, justify="left", anchor="w", relief="solid", bd=1, bg="#fffdf0", fg="black")
                 if q.get("multiSelect"):
                     v = tk.BooleanVar(w)
                     checks.append((v, o["label"]))
@@ -939,8 +1144,8 @@ class Bubble:
                 else:
                     b = tk.Button(box, command=lambda l=o["label"]: answer(l), **style)
                 b.pack(fill="x", pady=3)
-            label("Or type your own answer:", ("Segoe UI", 8))
-            entry = tk.Entry(box, font=("Segoe UI", 10), width=36, relief="solid", bd=1)
+            label("Or type your own answer:", (FACE, 8))
+            entry = tk.Entry(box, font=(FACE, 10), width=36, relief="solid", bd=1)
             entry.spoken = "Type your own answer"
             entry.pack(fill="x", pady=2)
             entry.bind("<Button-1>", lambda e: entry.focus_force())
@@ -952,6 +1157,9 @@ class Bubble:
             row = tk.Frame(box, bg=bg); row.pack(fill="x", pady=(4, 0))
             tk.Button(row, text="Send", command=send, bg="#167478", fg="white", relief="flat", padx=14).pack(side="left")
             tk.Button(row, text="Answer in the app instead", command=skip, bg=bg, fg=fg, relief="flat").pack(side="right")
+            for b in (*box.winfo_children(), *row.winfo_children()):
+                if LINUX and b.winfo_class() in ("Button", "Checkbutton"):
+                    b.config(highlightbackground=bg)
         box.update_idletasks()
         # room around the text: left/right padding, the flower poking out of the top right corner, and the tail
         self.w, self.h = box.winfo_reqwidth() + int(36 * u), box.winfo_reqheight() + int(46 * u)
@@ -966,7 +1174,7 @@ class Bubble:
         self.place(pet)
         w.title(f"{who}: {text}")
         w.deiconify()
-        if q:  # screen readers announce this as an alert, by the title above
+        if q and WIN:  # screen readers announce this as an alert, by the title above
             w.update_idletasks()
             ctypes.windll.user32.NotifyWinEvent(2, wintypes.HWND(int(w.wm_frame(), 16)), 0, 0)
 
@@ -991,6 +1199,8 @@ class Bubble:
         self.canvas.delete("shape")
         self.canvas.create_polygon(pts, fill=self.bg, outline="#262230", width=2 * u, tags="shape")
         self.canvas.tag_lower("shape")
+        if LINUX:
+            cut_out(self.win, outline_parts(pts, round(u)) + [(self.w - self.flower.width() + x, y, w, h) for x, y, w, h in self.flower.parts])
 
 
 PUPPY = [
@@ -1139,9 +1349,12 @@ def ensure_someone(root, everyone):
             pet.show()
 
 
-STARTUP = os.path.expandvars(r"%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\DeskPets.lnk")
+STARTUP = (os.path.expandvars(r"%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\DeskPets.lnk") if WIN
+           else os.path.expanduser("~/Library/LaunchAgents/org.deskpets.DeskPets.plist") if MAC
+           else os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "autostart", "deskpets.desktop"))
 SHORTCUT = os.path.join(HERE, "DeskPets.lnk")
-FONT, BOLD, CREAM = ("Segoe UI", 10), ("Segoe UI", 10, "bold"), "#fffdf0"
+FACE = "Segoe UI" if WIN else "Helvetica Neue" if MAC else "sans-serif"
+FONT, BOLD, CREAM = (FACE, 10), (FACE, 10, "bold"), "#fffdf0"
 open_windows = {}
 
 
@@ -1178,10 +1391,14 @@ def theme():
                     x.config(selectcolor=CREAM)
             elif kind in ("Checkbutton", "Radiobutton"):
                 x.config(bg=main, fg=fg, selectcolor=main, activebackground=main, activeforeground=fg, disabledforeground=light)
+            if LINUX and kind in ("Button", "Checkbutton", "Radiobutton"):
+                x.config(highlightbackground=main)  # the space for the keyboard focus ring
             for c in x.winfo_children():
                 if c.winfo_class() != "Toplevel":
                     paint(c)
         paint(w)
+        if not WIN:
+            continue
         w.update_idletasks()
         r, g, b = rgb(light)
         for attribute, value in ((35, r | g << 8 | b << 16), (36, 0)):  # title bar and its text; Windows 10 ignores this
@@ -1190,7 +1407,19 @@ def theme():
 
 
 def make_shortcut(path):
-    """Write a Windows shortcut that starts the pets."""
+    """Write a shortcut, or on a Mac or Linux a login item, that starts the pets."""
+    if not WIN:
+        command = ["/usr/bin/deskpets"] if PACKAGED else [sys.executable] if FROZEN else [sys.executable, os.path.abspath(__file__)]
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if MAC:
+            import plistlib
+            with open(path, "wb") as f:
+                plistlib.dump({"Label": "org.deskpets.DeskPets", "ProgramArguments": command, "RunAtLoad": True}, f)
+        else:
+            quoted = " ".join('"' + re.sub(r'(["`$\\])', r"\\\1", c).replace("\\", "\\\\").replace("%", "%%") + '"' for c in command)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(f"[Desktop Entry]\nType=Application\nName=DeskPets\nExec={quoted}\n")
+        return
     target, args = (sys.executable, "") if FROZEN else (os.path.join(os.path.dirname(sys.executable), "pythonw.exe"), f'"{os.path.abspath(__file__)}"')
     script = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:DP_PATH); $s.TargetPath = $env:DP_TARGET; "
               "$s.Arguments = $env:DP_ARGS; $s.Save()")
@@ -1329,6 +1558,8 @@ CLAUDE = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser(
 def helper():
     """The command, as a list, that relays questions: a console program, so assistants can read its answer."""
     folder = os.path.dirname(sys.executable)
+    if not WIN:
+        return [os.path.join(folder, "DeskPets-ask")] if FROZEN else [sys.executable, os.path.abspath(__file__)]
     parts = [os.path.join(folder, "DeskPets-ask.exe")] if FROZEN else [os.path.join(folder, "python.exe"), os.path.abspath(__file__)]
     return [p.replace("\\", "/") for p in parts]
 
@@ -1379,6 +1610,8 @@ def connect_claude(on):
 
 def ask_command(question='--ask "Your question?" --option "First choice" --option "Second choice"'):
     """Works unchanged in PowerShell, Command Prompt and Bash, unless the program's path has a space."""
+    if not WIN:
+        return shlex.join(helper()) + " " + question
     exe, *rest = helper()
     if " " in exe:
         exe = "python" if rest else f'& "{exe}"'  # "&" is PowerShell's way to run a quoted path
@@ -1407,8 +1640,8 @@ PASTE = {
     "Copilot in VS Code": "In VS Code's Chat view, open the Chat Instructions menu, make a new instructions file for all your projects, and paste this.",
     "Windsurf": "In Windsurf's Cascade panel, open Rules or Memories, add a Global rule, and paste this.",
     "Cline": "In Cline, open the Rules panel, add a Global rule file, and paste this.",
-    "opencode": "Paste this into AGENTS.md in the .config\\opencode folder in your user folder.",
-    "Another assistant": "Paste this into your assistant's rules or instructions. It works with any assistant that can run commands on this PC.",
+    "opencode": "Paste this into AGENTS.md in the " + os.path.join(".config", "opencode") + " folder in your user folder.",
+    "Another assistant": "Paste this into your assistant's rules or instructions. It works with any assistant that can run commands on " + PLACE + ".",
 }
 BLOCK = ("<!-- DeskPets: start -->", "<!-- DeskPets: end -->")
 
@@ -1477,7 +1710,7 @@ def open_connect(root, pets):
             try:
                 on = connected()
                 here = on or installed()
-                status.config(text="Connected" if on else "Not connected" if here else "Not found on this PC")
+                status.config(text="Connected" if on else "Not connected" if here else "Not found on " + PLACE)
                 button.config(text="Disconnect" if on else "Connect", command=lambda: change(not on), state="normal" if here else "disabled")
             except (OSError, ValueError, TypeError):
                 status.config(text="Its settings file can't be read, so it was left alone.")
@@ -1499,7 +1732,7 @@ def open_connect(root, pets):
     who.pack(side="left")
     where = tk.Label(w, font=FONT, justify="left", anchor="nw", height=2, wraplength=round(5.2 * w.winfo_fpixels("1i")))
     where.pack(fill="x", pady=(4, 0))
-    text = tk.Text(w, width=72, height=12, font=("Segoe UI", 9), wrap="word", padx=6, pady=4)
+    text = tk.Text(w, width=72, height=12, font=(FACE, 9), wrap="word", padx=6, pady=4)
     text.pack(pady=6)
     def asker(): return "Your name" if who.get() == "Another assistant" else who.get()
     def fill(_=None):
@@ -1511,12 +1744,11 @@ def open_connect(root, pets):
         who.selection_clear()
     who.bind("<<ComboboxSelected>>", fill)
     fill()
-    tk.Label(w, text="Only assistants that can run commands on this PC can reach your pets. The ChatGPT and Gemini websites and phone apps can't.",
-             font=("Segoe UI", 9), justify="left", wraplength=round(5.2 * w.winfo_fpixels("1i"))).pack(anchor="w", pady=(0, 6))
+    tk.Label(w, text=f"Only assistants that can run commands on {PLACE} can reach your pets. The ChatGPT and Gemini websites and phone apps can't.",
+             font=(FACE, 9), justify="left", wraplength=round(5.2 * w.winfo_fpixels("1i"))).pack(anchor="w", pady=(0, 6))
     def copy(t): w.clipboard_clear(); w.clipboard_append(t)
     def try_it():
-        subprocess.Popen(helper() + ["--ask", "Can you see me okay?", "--option", "Yes", "--option", "No", "--from", "Test"],
-                         creationflags=subprocess.CREATE_NO_WINDOW, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.Popen(helper() + ["--ask", "Can you see me okay?", "--option", "Yes", "--option", "No", "--from", "Test"], **QUIET)
     for label, command in (("Copy instructions", lambda: copy(instructions(asker()))), ("Copy command only", lambda: copy(ask_command())), ("Try it", try_it)):
         tk.Button(w, text=label, command=command, font=FONT, padx=6).pack(side="left", padx=(0, 6))
     tk.Button(w, text="Done", command=w.destroy, padx=14).pack(side="right")
@@ -1530,17 +1762,21 @@ def program_files():
     folder = os.path.dirname(sys.executable if FROZEN else os.path.abspath(__file__))
     if not FROZEN and os.path.exists(os.path.join(folder, ".git")):
         return folder, []  # a code project: its history isn't ours to delete
+    if PACKAGED:
+        return folder, [folder]  # removed by the system's own package tool
+    if FROZEN and MAC:
+        app = os.path.dirname(os.path.dirname(folder))  # DeskPets.app/Contents/MacOS
+        return os.path.dirname(app), [app] if app.endswith(".app") else []
     names = ["DeskPets.exe", "DeskPets-ask.exe", "_internal"] if FROZEN else [
-        "pets.py", "test_pets.py", "test_share.py", "test_exe.py", "test_uninstall.py", "test_security.py", "test_install.py", "test_first_run.py", "installer.iss", "DeskPets.spec", "README.md", "LICENSE", ".gitignore", "__pycache__"]
+        "pets.py", "test_pets.py", "test_share.py", "test_exe.py", "test_uninstall.py", "test_security.py", "test_install.py", "test_first_run.py", "test_install_linux.py", "test_install_mac.py", "build_linux.py", "installer.iss", "DeskPets.spec", "README.md", "LICENSE", ".gitignore", "__pycache__"]
     return folder, [p for p in (os.path.join(folder, n) for n in names) if os.path.exists(p)]
 
 
 def data_files():
     """Settings, drawings, shortcuts and sounds."""
-    temp = tempfile.gettempdir()
     desktop = os.path.join(os.path.expanduser("~"), "Desktop", "DeskPets.lnk")
-    return [SECRET, SETTINGS, MY_PETS, MY_PETS + ".tmp", MY_PETS + ".unreadable", SHORTCUT, STARTUP, desktop] + [
-        os.path.join(temp, n) for n in os.listdir(temp) if re.fullmatch(r"deskpets-(Clamp|Fern|mine\d+)\.wav", n)]
+    return [SECRET, SETTINGS, MY_PETS, MY_PETS + ".tmp", MY_PETS + ".unreadable", SHORTCUT, STARTUP, desktop, *([] if WIN else [PIPE, LOCK])] + [
+        os.path.join(SOUNDS, n) for n in (os.listdir(SOUNDS) if os.path.isdir(SOUNDS) else []) if re.fullmatch(r"deskpets-(Clamp|Fern|mine\d+)\.wav", n)]
 
 
 def remove_data():
@@ -1558,7 +1794,7 @@ def remove_data():
             connect_rules(name, False)
         except (OSError, ValueError):
             left.append(f"the DeskPets part of {RULES[name]}")
-    winsound.PlaySound(None, 0)  # let go of the sound file
+    play(None)  # let go of the sound file
     for path in data:
         try:
             os.remove(path)
@@ -1566,10 +1802,11 @@ def remove_data():
             pass
         except OSError:
             left.append(path)
-    try:
-        os.rmdir(HERE)  # only when empty
-    except OSError:
-        pass
+    for folder in {HERE, DATA}:
+        try:
+            os.rmdir(folder)  # only when empty
+        except OSError:
+            pass
     return left
 
 
@@ -1577,6 +1814,11 @@ def uninstall():
     """Remove everything. Returns what could not be removed; program files go once the pets have closed."""
     left = remove_data()
     folder, files = program_files()
+    if not WIN:  # the same, with the system's own shell
+        script = ('n=0; while kill -0 "$1" 2>/dev/null && [ $n -lt 200 ]; do sleep 0.3; n=$((n+1)); done; shift; '
+                  + ("pkexec apt-get remove -y deskpets" if PACKAGED else 'for p in "$@"; do if [ -d "$p" ] && [ ! -L "$p" ]; then case "$p" in *.app|*/__pycache__) rm -rf -- "$p";; *) rmdir -- "$p";; esac; else rm -f -- "$p"; fi; done'))
+        subprocess.Popen(["/bin/sh", "-c", script, "sh", str(os.getpid()), *files, *({folder, HERE, DATA} if not FROZEN else {DATA})], cwd="/", start_new_session=True, **QUIET)
+        return left
     installer = os.path.join(folder, "unins000.exe")  # there when DeskPets-Setup.exe installed it; also clears Windows' list of apps
     if FROZEN and os.path.exists(installer):
         files = []
@@ -1589,15 +1831,16 @@ def uninstall():
               "foreach ($d in ($env:DP_FOLDERS -split '\\|')) { if ((Test-Path -LiteralPath $d) -and -not (Get-ChildItem -LiteralPath $d -Force)) { Remove-Item -LiteralPath $d -Force } }")
     subprocess.Popen([POWERSHELL, "-NoProfile", "-Command", script], cwd=os.environ.get("SystemRoot", "C:\\"),
                      env={**os.environ, "DP_PID": str(os.getpid()), "DP_INSTALLER": installer, "DP_FILES": "|".join(files), "DP_FOLDERS": "|".join({folder, HERE})},
-                     creationflags=subprocess.CREATE_NO_WINDOW, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                     **QUIET)
     return left
 
 
 def ask_uninstall(root, w):
     from tkinter import messagebox
     folder, files = program_files()
-    text = ("Remove DeskPets from this PC?\n\nThis deletes your settings, every pet you drew, the shortcuts and the connections to AI assistants. "
+    text = (f"Remove DeskPets from {PLACE}?\n\nThis deletes your settings, every pet you drew, the shortcuts and the connections to AI assistants. "
             + (f"The program in {folder} is deleted too." if files else f"The program folder {folder} stays, because it is a Git code project.")
+            + (" You'll be asked for your password." if PACKAGED else "")
             + "\n\nThis can't be undone. Pets you exported are kept, so export any you want to save first.")
     if messagebox.askyesno("Uninstall DeskPets", text, parent=w, icon="warning", default="no"):
         left = uninstall()
@@ -1627,8 +1870,8 @@ def open_settings(root, pets):
                 os.remove(STARTUP)
         except (OSError, subprocess.SubprocessError) as e:
             v.set(os.path.exists(STARTUP))
-            messagebox.showerror("DeskPets", f"Windows would not change the startup shortcut.\n{e}", parent=w)
-    check("Start with Windows", os.path.exists(STARTUP), startup)
+            messagebox.showerror("DeskPets", f"The startup setting was not changed.\n{e}", parent=w)
+    check("Start with Windows" if WIN else "Start when I log in", os.path.exists(STARTUP), startup)
     check("Squeak when moved", options["Squeak"], option("Squeak"))
     check("Walk around", options["Walk"], option("Walk"))
     row = tk.Frame(w); row.pack(anchor="w", pady=(8, 2))
@@ -1638,7 +1881,7 @@ def open_settings(root, pets):
         tk.Radiobutton(row, text=str(m), value=m, variable=wait, font=FONT, command=lambda: option("WaitMinutes")(wait)).pack(side="left")
     tk.Button(w, text="Connect an AI assistant", command=lambda: open_connect(root, pets), font=FONT, padx=8).pack(anchor="w", pady=(10, 0))
     row = tk.Frame(w); row.pack(fill="x", pady=(14, 0))
-    tk.Button(row, text="Uninstall DeskPets", command=lambda: ask_uninstall(root, w), font=("Segoe UI", 8)).pack(side="left")
+    tk.Button(row, text="Uninstall DeskPets", command=lambda: ask_uninstall(root, w), font=(FACE, 8)).pack(side="left")
     tk.Button(row, text="Done", command=w.destroy, padx=14).pack(side="right")
     theme()
     w.focus_force()
@@ -1709,7 +1952,7 @@ def show_pets(w):
         box.set(pet.who["personality"])
         box.grid(row=row, column=2, padx=4, sticky="s", pady=2)
         box.bind("<<ComboboxSelected>>", lambda e, p=pet, b=box: choose(p, b))
-        tk.Button(f, text="Edit phrases", font=("Segoe UI", 8), command=lambda p=pet: open_phrases(w, p)).grid(row=row + 1, column=2, padx=4, sticky="nw")
+        tk.Button(f, text="Edit phrases", font=(FACE, 8), command=lambda p=pet: open_phrases(w, p)).grid(row=row + 1, column=2, padx=4, sticky="nw")
         for col, text, command, on in ((3, "Say something", pet.chat, not pet.hidden), (4, "Edit", lambda p=pet: Editor(w, p), True),
                                        (6, "\u2715", lambda p=pet: delete(p), len(pets) > 1)):
             tk.Button(f, text=text, command=command, font=FONT, padx=6, state="normal" if on else "disabled").grid(row=row, column=col, padx=(6, 0), sticky="s", pady=2)
@@ -1756,7 +1999,7 @@ def part_colors(parent, current, defaults, changed, picker, prefix=""):
         tk.Label(parent, text=part, font=FONT).pack(side="left", padx=(8, 3))
         swatches[part] = swatch(parent, c, lambda p=part: aim(p), 3)
         swatches[part].pack(side="left")
-    tk.Button(parent, text="Reset", command=reset, font=("Segoe UI", 8)).pack(side="left", padx=(8, 0))
+    tk.Button(parent, text="Reset", command=reset, font=(FACE, 8)).pack(side="left", padx=(8, 0))
     return aim
 
 
@@ -1800,12 +2043,12 @@ class Editor:
         w.editor = self
         self.cell = max(10, round(12 * f.winfo_fpixels("1i") / 96))
         if welcome:
-            tk.Label(f, text="Welcome! Design your first pet", font=("Segoe UI", 15, "bold")).pack(anchor="w")
+            tk.Label(f, text="Welcome! Design your first pet", font=(FACE, 15, "bold")).pack(anchor="w")
             tk.Label(f, text=f"This is {pet.name}, ready to change. Recolor {pet.name}, draw on top, or press Clear and start your own.\n"
                      f"Press Save when you're happy. You can come back any time: right-click your pet and choose My pets.", font=FONT, justify="left").pack(anchor="w", pady=(2, 10))
         top = tk.Frame(f); top.pack(fill="x")
         tk.Button(top, text="Save", command=self.save, font=BOLD, padx=10).pack(side="left")
-        tk.Label(top, text=pet.name, font=("Segoe UI", 12, "bold")).pack(side="left", padx=10)
+        tk.Label(top, text=pet.name, font=(FACE, 12, "bold")).pack(side="left", padx=10)
         self.shown = tk.BooleanVar(f, not pet.hidden)
         self.show_box = tk.Checkbutton(top, text="Show on desktop", variable=self.shown, font=FONT, command=self.toggle)
         self.show_box.pack(side="right")
@@ -1844,7 +2087,7 @@ class Editor:
         self.swatch = swatch(paint, self.color, self.aim)
         self.swatch.pack(side="left", padx=(3, 8))
         self.used = tk.Frame(paint); self.used.pack(side="left")  # colours already in the drawing
-        tk.Button(paint, text="Change this color everywhere", command=self.recolor, font=("Segoe UI", 8)).pack(side="right")
+        tk.Button(paint, text="Change this color everywhere", command=self.recolor, font=(FACE, 8)).pack(side="right")
 
         fill = tk.Frame(f); fill.pack(fill="x", pady=(8, 0))
         tk.Label(fill, text="Start from an outline:", font=FONT).pack(side="left")
@@ -2062,16 +2305,72 @@ def name_for_reader(e):
         pass  # a frame or canvas: nothing to say
 
 
+LOCK = os.path.join(DATA, "lock")
+
+
+def only_copy():
+    """False when the pets are already running. Keep what it returns: letting go of it gives up the place."""
+    if WIN:
+        ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\DeskPets")
+        return ctypes.windll.kernel32.GetLastError() != 183  # 183: already running
+    os.makedirs(DATA, mode=0o700, exist_ok=True)
+    f = open(LOCK, "w")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return f
+    except OSError:
+        return False
+
+
+def mac_button():
+    """Macs draw their own buttons and ignore the colours, so make one from a label."""
+    class Button(tk.Label):
+        def __init__(self, master=None, command=None, **k):
+            self.command = command
+            super().__init__(master, **{"relief": "raised", "bd": 2, "padx": 4, "pady": 3, "takefocus": 1, "highlightthickness": 1, **k})
+            self.bind("<Button-1>", lambda e: self["state"] != "disabled" and tk.Label.configure(self, state="active"))
+            self.bind("<ButtonRelease-1>", self.let_go)
+            for key in ("<space>", "<Return>"):
+                self.bind(key, lambda e: self.invoke())
+        def let_go(self, e):
+            if self["state"] == "active":
+                tk.Label.configure(self, state="normal")
+                if 0 <= e.x < self.winfo_width() and 0 <= e.y < self.winfo_height():
+                    self.invoke()
+        def invoke(self):
+            if self["state"] != "disabled" and self.command:
+                return self.command()
+        def configure(self, cnf=None, **k):
+            if "command" in k:
+                self.command = k.pop("command")
+                if not k:
+                    return
+            return super().configure(cnf, **k)
+        config = configure
+        def winfo_class(self): return "Button"
+    return Button
+
+
 def start():
     """Build the pets; returns (root, list of pets)."""
     global tk
     import tkinter as tk
-    ctypes.windll.shcore.SetProcessDpiAwareness(1)
-    root = tk.Tk()
+    if WIN:
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    root = tk.Tk(className="DeskPets")
     root.withdraw()
-    for event in ("<Map>", "<FocusIn>", "<Enter>"):
+    if MAC:
+        tk.Button = mac_button()
+        root.tk.call("tk", "scaling", 96 / 72)  # text as big as on Windows
+    elif LINUX:
+        dpi = x11().x.XGetDefault(x11().d, b"Xft", b"dpi")  # the desktop's own text size, which Tk doesn't read
+        root.tk.call("tk", "scaling", max(96, min(384, float(dpi or 96))) / 72)
+        braid = template("Cat")["front"]
+        root.iconphoto(True, picture(root, braid, {c: c for row in braid for c in row}, 3))  # what the panel shows for our windows
+    for event in ("<Map>", "<FocusIn>", "<Enter>") if WIN else ():
         root.bind_all(event, name_for_reader, add="+")
-    os.makedirs(HERE, exist_ok=True)
+    for folder in (HERE, DATA)[:1 if WIN else 2]:
+        os.makedirs(folder, mode=0o700, exist_ok=True)
     fresh = not any(os.path.exists(p) for p in (SETTINGS, MY_PETS, SECRET))  # the very first start
     load_settings()
     load_slots()
@@ -2120,6 +2419,8 @@ if __name__ == "__main__":
         except Exception:
             pass  # no output means Claude Code asks its question the normal way
     else:
-        mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\DeskPets")
-        if ctypes.windll.kernel32.GetLastError() != 183:  # 183: already running
+        place = only_copy()
+        if place and MAC and FROZEN and re.match(r"/Volumes/|.*/AppTranslocation/", sys.executable):  # it would vanish, and take the assistants' connections with it
+            subprocess.run(["osascript", "-e", 'display alert "Move DeskPets to Applications first" message "Drag DeskPets into your Applications folder, then open it from there."'], **QUIET)
+        elif place:
             start()[0].mainloop()

@@ -15,7 +15,7 @@ def snap(w, name):
     for _ in range(10): root.update(); pets.time.sleep(0.05)
     ImageGrab.grab((w.winfo_rootx(), w.winfo_rooty(), w.winfo_rootx() + w.winfo_width(), w.winfo_rooty() + w.winfo_height())).save(name)
 
-braid, = everyone; braid.win.attributes("-disabled", True); art = pets.template("Cat")
+braid, = everyone; pets.WIN and braid.win.attributes("-disabled", True); art = pets.template("Cat")
 assert braid.name == "Braid" and not braid.hidden and saved()[0]["front"] == art["front"] and saved()[0]["shown"]
 mw = pets.open_windows["My pets"]; ed = mw.editor; root.update()
 assert ed.pet is braid and any(w.winfo_class() == "Label" and w["text"].startswith("Welcome!") for w in widgets(mw)); snap(mw, "shot-welcome.png")
@@ -29,7 +29,7 @@ assert not any("Bring back" in b["text"] for b in widgets(mw) if isinstance(b, t
 pets.Editor(mw, braid); clear, = buttons("Clear"); clear.invoke(); clear.invoke(); mw.destroy(); assert saved()[0]["front"] == art["front"]  # closed with the X
 
 # a new drawing saves as it goes, and Save puts it on the desktop
-pets.open_pets(root, everyone); mw = pets.open_windows["My pets"]; buttons("Create a new pet")[0].invoke(); ed, pet = mw.editor, everyone[1]; pet.win.attributes("-disabled", True)
+pets.open_pets(root, everyone); mw = pets.open_windows["My pets"]; buttons("Create a new pet")[0].invoke(); ed, pet = mw.editor, everyone[1]; pets.WIN and pet.win.attributes("-disabled", True)
 ed.press("front", 5, 5); ed.commit(); assert saved()[1]["front"][0][0] == "#262230" and pet.hidden
 save, real = buttons("Save")[1], pets.save_slots; shown = []; messagebox.showerror = lambda t, m, **k: shown.append(m)
 def full(): raise OSError("disk full")
