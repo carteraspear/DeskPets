@@ -37,10 +37,17 @@ def go(n, cx, cy, where):
     for k in range(1, 5): mouse(6, cx - 30 * k, cy - 20 * k)
     print("DRAG", n, "pressed", bool(q.CGEventSourceButtonState(0, 0)), where()); mouse(2, cx - 120, cy - 80); wait(0.3); print("   ", where(), log[:14])
 q.CGEventSourceButtonState.restype = C.c_bool; q.CGEventSourceButtonState.argtypes = [C.c_int32, C.c_uint32]
-for n, prep in (("normal", lambda w: None), ("topmost", lambda w: w.attributes("-topmost", True)), ("plain", style), ("clear", lambda w: w.attributes("-transparent", True)), ("bare", pets.bare),
-                ("override", lambda w: w.overrideredirect(True))):
-    w, c = make(n, prep); wait(0.6); watch(c, n); go(n, c.winfo_rootx() + 40, c.winfo_rooty() + 40, w.geometry); w.destroy(); wait(0.2)
-watch(pet.pic, "pet"); pet.close()
-for k in range(2): go("pet", pet.x + pet.size // 2, pet.y + pet.size // 2, lambda: (pet.x, pet.y, pet.moved, bool(pet.grab))); wait(1.5)
-subprocess.run(["open", "-a", "Finder"]); wait(1); go("pet, Finder in front", pet.x + pet.size // 2, pet.y + pet.size // 2, lambda: (pet.x, pet.y, pet.moved, bool(pet.grab)))
-print("pet window", pet.win.geometry(), pet.pic.winfo_rootx(), pet.pic.winfo_rooty())
+where = lambda: (pet.x, pet.y, pet.moved, bool(pet.grab))
+watch(pet.pic, "pet")
+def jump(n):
+    cx, cy = pet.x + pet.size // 2, pet.y + pet.size // 2
+    log.clear(); mouse(5, cx, cy); mouse(1, cx, cy); mouse(6, cx - 100, cy - 200); mouse(6, cx - 200, cy - 300)
+    print("JUMP", n, where()); mouse(2, cx - 200, cy - 300); wait(0.3); print("   ", n, where(), log[:12]); pet.close(); wait(2)
+jump("fresh")
+for again in (1, 2):
+    b = pets.Bubble(pet, "Test", "Type here?", {"options": [{"label": "Yes"}]}, lambda a: None, lambda: None); pet.bubble, pet.bubble_ticks = b, 10 ** 9
+    wait(1); e = next(x for x in walk(b.win) if isinstance(x, tk.Entry)); click(e.winfo_rootx() + 40, e.winfo_rooty() + 8); wait(0.3)
+    for ch in "hey": key(ch)
+    key(None, 36); wait(0.3); pet.close(); wait(0.3)
+    jump(f"straight after typing {again}"); jump(f"next one {again}")
+    pet.x = pet.target = 700
