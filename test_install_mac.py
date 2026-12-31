@@ -25,6 +25,6 @@ for _ in range(100):
     if not os.path.exists(app): break
     time.sleep(0.2)
 time.sleep(1)
-for p in (app, pets.DATA, pets.STARTUP): assert not os.path.exists(p), p
+for p in (app, pets.DATA, pets.STARTUP): assert not os.path.exists(p), (p, os.listdir(p) if os.path.isdir(p) else "")
 assert json.load(open(pets.CLAUDE)) == {}
 print("ok")
