@@ -43,11 +43,7 @@ def jump(n):
     cx, cy = pet.x + pet.size // 2, pet.y + pet.size // 2
     log.clear(); mouse(5, cx, cy); mouse(1, cx, cy); mouse(6, cx - 100, cy - 200); mouse(6, cx - 200, cy - 300)
     print("JUMP", n, where()); mouse(2, cx - 200, cy - 300); wait(0.3); print("   ", n, where(), log[:12]); pet.close(); wait(2)
-jump("fresh")
-for again in (1, 2):
-    b = pets.Bubble(pet, "Test", "Type here?", {"options": [{"label": "Yes"}]}, lambda a: None, lambda: None); pet.bubble, pet.bubble_ticks = b, 10 ** 9
-    wait(1); e = next(x for x in walk(b.win) if isinstance(x, tk.Entry)); click(e.winfo_rootx() + 40, e.winfo_rooty() + 8); wait(0.3)
-    for ch in "hey": key(ch)
-    key(None, 36); wait(0.3); pet.close(); wait(0.3)
-    jump(f"straight after typing {again}"); jump(f"next one {again}")
-    pet.x = pet.target = 700
+jump("first"); jump("second")
+cx, cy = pet.x + 20, pet.y + 3; log.clear(); mouse(5, cx, cy); mouse(1, cx, cy)
+for k in range(1, 6): mouse(6, cx - 4 * k, cy - 10 * k)
+print("EDGE", where()); mouse(2, cx - 20, cy - 50); wait(0.3); print("   ", where(), log[:9])

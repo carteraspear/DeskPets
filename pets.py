@@ -824,6 +824,8 @@ class Pet:
         self.pic.bind("<Button-1>", self.press)
         self.pic.bind("<B1-Motion>", self.drag)
         self.pic.bind("<ButtonRelease-1>", self.release)
+        if MAC:  # a quick first move that leaves the pet arrives as this instead of as a drag
+            self.pic.bind("<Leave>", self.drag)
         self.step()
 
     def paint(self):
