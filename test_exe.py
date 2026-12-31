@@ -1,5 +1,5 @@
 """Self-check for the packaged programs in dist/DeskPets, or in the folder given. Close the pets first."""
-import json, os, subprocess, sys, tempfile, time
+import json, os, re, subprocess, sys, tempfile, time
 from multiprocessing.connection import Client, Listener
 import pets
 
@@ -10,6 +10,7 @@ with open(os.path.join(data, "pipe.key"), "wb") as f: f.write(key)
 def ask(*args, **k):
     return subprocess.Popen([os.path.join(folder, "DeskPets-ask" + exe), *args], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **k)
 
+p = ask("--newest"); out = p.communicate(timeout=60)[0]; assert re.fullmatch(rb"\d+(\.\d+)+\s*", out), out  # the packaged program can reach GitHub safely
 p = ask("--ask", "Anyone?"); assert p.communicate(timeout=30)[0] == b"" and p.returncode == 1  # pets closed
 
 # the relay, answered by a stand-in for the pets

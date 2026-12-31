@@ -25,6 +25,7 @@ jobs:
       - run: python test_uninstall.py
       - run: python test_security.py
       - run: python test_first_run.py
+      - run: python test_update.py
       - run: pyinstaller --noconfirm DeskPets.spec
       - run: python test_exe.py
       - name: Build the installer
@@ -55,7 +56,12 @@ jobs:
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq xvfb openbox python3-tk python3-pil libxinerama1 desktop-file-utils
       - name: Test on a pretend screen
         run: |
-          xvfb-run -a -s "-screen 0 1600x1000x24" sh -c 'openbox & sleep 2; for t in pets share uninstall security first_run; do echo "$t"; /usr/bin/python3 test_$t.py || exit 1; done'
+          xvfb-run -a -s "-screen 0 1600x1000x24" sh -c 'openbox & sleep 2; for t in pets share uninstall security first_run update; do echo "$t"; /usr/bin/python3 test_$t.py || exit 1; done'
+      - name: Check that the tag matches the version in the code
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: grep -qxE "VERSION = \"${TAG#v}\" .*" pets.py
+        env:
+          TAG: ${{ github.ref_name }}
       - run: /usr/bin/python3 build_linux.py "$TAG"
         env:
           TAG: ${{ github.ref_name }}
@@ -92,6 +98,7 @@ jobs:
       - run: python test_uninstall.py
       - run: python test_security.py
       - run: python test_first_run.py --shots
+      - run: python test_update.py --shots
       - name: Build the app and its disk image
         env:
           TAG: ${{ github.ref_name }}

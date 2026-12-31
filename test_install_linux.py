@@ -28,6 +28,22 @@ try:
 finally:
     app.kill(); app.wait()
 app = subprocess.Popen(["deskpets"], env=env); time.sleep(4); assert app.poll() is None; app.kill(); app.wait()  # starts again after a crash
+# the button in Settings: replaces the package, brings the pets back, and leaves the drawings alone
+import build_linux, shutil
+mine = os.path.join(data, "my_pets.json"); drawing = open(mine, "rb").read()
+shutil.move("deskpets.deb", "first.deb"); build_linux.build("99.0"); new = os.path.join(tempfile.mkdtemp(), "deskpets.deb"); shutil.move("deskpets.deb", new); shutil.move("first.deb", "deskpets.deb"); os.chmod(os.path.dirname(new), 0o755)
+tools = tempfile.mkdtemp(); f = os.path.join(tools, "pkexec"); open(f, "w").write('#!/bin/sh\nexec sudo -n "$@"\n'); os.chmod(f, 0o755)  # nobody here to type a password
+real = env["PATH"]; env["PATH"] = tools + ":" + real
+inside(f"pets.install_update(pets.VERSION, {new!r})")
+def pid(): return subprocess.run(["pgrep", "-f", "deskpets/pets.py --updated"], capture_output=True, text=True).stdout.split()
+for _ in range(150):
+    time.sleep(0.2)
+    if pid(): break
+else: raise AssertionError("the pets did not come back")
+time.sleep(4); assert pid() and open(mine, "rb").read() == drawing and not os.path.exists(new)
+assert subprocess.run(["dpkg-query", "-W", "-f", "${Version}", "deskpets"], capture_output=True, text=True).stdout == "99.0"
+for p in pid(): os.kill(int(p), 9)
+env["PATH"] = real; time.sleep(1)
 inside("pets.make_shortcut(pets.STARTUP); pets.connect_claude(True)")
 subprocess.run(["desktop-file-validate", login], check=True); assert "/usr/share/deskpets/pets.py" in open(claude).read()
 assert inside("print(pets.remove_data())") == "[]"

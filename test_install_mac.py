@@ -20,6 +20,20 @@ inside = f"import sys; sys.frozen = True; sys.executable = {app + '/Contents/Mac
 run(sys.executable, "-c", inside + "pets.make_shortcut(pets.STARTUP); pets.connect_claude(True)")
 run("plutil", "-lint", pets.STARTUP); assert "DeskPets-ask" in open(pets.CLAUDE).read() and app in open(pets.STARTUP).read()
 os.kill(pid, 15); time.sleep(1)
+# the button in Settings: replaces the app, brings the pets back, and leaves the drawings alone
+mine = os.path.join(pets.DATA, "my_pets.json"); drawing = open(mine, "rb").read(); stale = app + "/Contents/Resources/stale.txt"; open(stale, "w").close()
+copy = os.path.join(tempfile.mkdtemp(), "DeskPets.dmg"); shutil.copy2(sys.argv[1], copy)
+run(sys.executable, "-c", inside + f"pets.install_update(pets.VERSION, {copy!r})")
+def back(): return subprocess.run(["pgrep", "-f", app + "/Contents/MacOS/DeskPets --updated"], capture_output=True, text=True).stdout.split()
+for _ in range(300):
+    time.sleep(0.2)
+    if back(): break
+else: raise AssertionError(("the pets did not come back", os.listdir("/Applications")))
+time.sleep(4); assert back() and not os.path.exists(stale) and not os.path.exists(copy) and open(mine, "rb").read() == drawing
+assert not os.path.exists(app + ".old") and not os.path.exists(app + ".new")
+if "--shots" in sys.argv: run("screencapture", "-x", "shot-updated.png")
+for p in back(): os.kill(int(p), 15)
+time.sleep(1)
 run(sys.executable, "-c", inside + "assert pets.uninstall() == []")
 for _ in range(100):
     if not os.path.exists(app): break

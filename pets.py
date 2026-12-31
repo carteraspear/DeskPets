@@ -3,12 +3,14 @@
   python  pets.py --hook  called by Claude Code: event JSON on stdin, answer JSON on stdout
   python  pets.py --ask "Question?" [--option A --option B] [--from Name]
                           for any other assistant: prints the answer, or exits with code 1
+  python  pets.py --newest  prints the version of the latest release
 """
-import argparse, colorsys, ctypes, functools, getpass, itertools, json, math, os, queue, random, re, shlex, shutil, struct, subprocess, sys, tempfile, threading, time, types, wave
+import argparse, colorsys, ctypes, functools, getpass, hashlib, itertools, json, math, os, platform, queue, random, re, shlex, shutil, struct, subprocess, sys, tempfile, threading, time, types, wave
 from ctypes import wintypes
 from multiprocessing import AuthenticationError
 from multiprocessing.connection import Client, Listener, answer_challenge, deliver_challenge
 
+VERSION = "1.7"  # releases are tagged with this, and the build refuses a tag that differs
 WIN, MAC = sys.platform == "win32", sys.platform == "darwin"
 LINUX = not WIN and not MAC
 if WIN:
@@ -1797,7 +1799,7 @@ def program_files():
         app = os.path.dirname(os.path.dirname(folder))  # DeskPets.app/Contents/MacOS
         return os.path.dirname(app), [app] if app.endswith(".app") else []
     names = ["DeskPets.exe", "DeskPets-ask.exe", "_internal"] if FROZEN else [
-        "pets.py", "test_pets.py", "test_share.py", "test_exe.py", "test_uninstall.py", "test_security.py", "test_install.py", "test_first_run.py", "test_install_linux.py", "test_install_mac.py", "build_linux.py", "installer.iss", "DeskPets.spec", "README.md", "LICENSE", ".gitignore", "__pycache__"]
+        "pets.py", "test_pets.py", "test_share.py", "test_exe.py", "test_uninstall.py", "test_security.py", "test_install.py", "test_first_run.py", "test_install_linux.py", "test_install_mac.py", "test_update.py", "build_linux.py", "installer.iss", "DeskPets.spec", "README.md", "LICENSE", ".gitignore", "__pycache__"]
     return folder, [p for p in (os.path.join(folder, n) for n in names) if os.path.exists(p)]
 
 
@@ -1864,6 +1866,160 @@ def uninstall():
     return left
 
 
+# ---- updates ----
+RELEASES = "https://github.com/carteraspear/DeskPets/releases"
+
+
+def fetch(url):
+    """Open a page or file on GitHub. The only time DeskPets goes online, and only when asked to check for updates."""
+    import ssl, urllib.request
+    safe = ssl.create_default_context(cafile="/etc/ssl/cert.pem" if MAC else None)  # the packaged Mac app has no certificates of its own
+    return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "DeskPets"}), timeout=20, context=safe)
+
+
+def newest():
+    """The version of the latest release. Its page forwards to one named after the version."""
+    with fetch(RELEASES + "/latest") as page:
+        found = re.fullmatch(re.escape(RELEASES) + r"/tag/v(\d+(?:\.\d+)+)", page.geturl())
+    if not found:
+        raise ValueError("no release found")
+    return found[1]
+
+
+def is_newer(version):
+    return [int(n) for n in version.split(".")] > [int(n) for n in VERSION.split(".")]
+
+
+def project_folder():
+    """The folder when this runs from a Git copy of the project, else None."""
+    folder = os.path.dirname(os.path.abspath(__file__))
+    return folder if not FROZEN and not PACKAGED and os.path.exists(os.path.join(folder, ".git")) and shutil.which("git") else None
+
+
+def installed_app():
+    """What an update replaces: the Mac app, the Windows installer's folder or the Linux package. None when it was not installed."""
+    folder, files = program_files()
+    if PACKAGED:
+        return folder
+    if FROZEN and MAC:
+        return files[0] if files and os.access(folder, os.W_OK) else None
+    return folder if FROZEN and WIN and os.path.exists(os.path.join(folder, "unins000.exe")) else None
+
+
+def download(version):
+    """Fetch the installer for this system and check it against its published code. Returns its path."""
+    name = "DeskPets-Setup.exe" if WIN else f"DeskPets-Mac-{'Apple' if platform.machine() == 'arm64' else 'Intel'}.dmg" if MAC else "deskpets.deb"
+    url = f"{RELEASES}/download/v{version}/{name}"
+    with fetch(url + ".sha256") as f:
+        want = f.read(64).decode("ascii").lower()
+    path, found = os.path.join(tempfile.mkdtemp(prefix="deskpets-update-"), name), hashlib.sha256()
+    with fetch(url) as f, open(path, "wb") as out:
+        while part := f.read(1 << 16):
+            found.update(part)
+            out.write(part)
+    if found.hexdigest() != want:
+        shutil.rmtree(os.path.dirname(path), ignore_errors=True)
+        raise ValueError("The download doesn't match its published code, so it was deleted.")
+    return path
+
+
+def get_update(version):
+    """Everything that can be done with the pets still open. Returns the installer, or None when the project folder was updated in place."""
+    folder = project_folder()
+    if not folder:
+        return download(version)
+    for args in (["fetch", "--quiet", "origin", "tag", "v" + version], ["merge", "--quiet", "--ff-only", "v" + version]):
+        done = subprocess.run(["git", "-C", folder, *args], **{**QUIET, "stdout": subprocess.PIPE, "stderr": subprocess.STDOUT}, text=True, timeout=120)
+        if done.returncode:
+            raise ValueError("Git could not update the project folder:\n" + done.stdout.strip()[-600:])
+
+
+def install_update(version, path):
+    """Start a helper that waits for the pets to close, installs, and opens them again. Pets and settings are in another folder and stay as they are."""
+    app, again = installed_app(), ["--updated", version]
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("_PYI", "_MEI"))}  # or the new program would take itself for part of the old one
+    if WIN:
+        start = [os.path.join(app, "DeskPets.exe")] if path else [sys.executable, os.path.abspath(__file__)]
+        # whatever happens to the installer, the pets come back and say how it went
+        script = ("Wait-Process -Id $env:DP_PID -Timeout 60 -ErrorAction SilentlyContinue; Start-Sleep 1; "
+                  "if ($env:DP_FILE) { try { Start-Process -FilePath $env:DP_FILE -ArgumentList '/SILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait } catch {}; "
+                  "Remove-Item -LiteralPath (Split-Path -LiteralPath $env:DP_FILE) -Recurse -Force -ErrorAction SilentlyContinue }; "
+                  "Start-Process -FilePath $env:DP_START -ArgumentList $env:DP_ARGS")
+        subprocess.Popen([POWERSHELL, "-NoProfile", "-Command", script], cwd=os.environ.get("SystemRoot", "C:\\"),
+                         env={**env, "DP_PID": str(os.getpid()), "DP_FILE": path or "", "DP_START": start[0], "DP_ARGS": subprocess.list2cmdline(start[1:] + again)}, **QUIET)
+        return
+    script = 'n=0; while kill -0 "$1" 2>/dev/null && [ $n -lt 200 ]; do sleep 0.3; n=$((n+1)); done; file=$2; app=$3; shift 3; '
+    if path and MAC:  # the old app is only removed once the new one is in its place
+        script += ('m=$(mktemp -d); rm -rf -- "$app.new"; if hdiutil attach "$file" -nobrowse -readonly -mountpoint "$m" && ditto "$m/DeskPets.app" "$app.new" && codesign --verify --deep "$app.new"; then '
+                   'mv -- "$app" "$app.old" && { mv -- "$app.new" "$app" && rm -rf -- "$app.old" || mv -- "$app.old" "$app"; }; fi; '
+                   'hdiutil detach "$m"; rm -rf -- "$app.new"; ')
+    elif path:
+        script += 'pkexec apt-get install -y "$file"; '
+    if path:
+        script += 'rm -rf -- "$(dirname "$file")"; '
+    start = ["open", "-n", app, "--args"] if path and MAC else ["/usr/bin/deskpets"] if path else [sys.executable, os.path.abspath(__file__)]
+    subprocess.Popen(["/bin/sh", "-c", script + 'exec "$@"', "sh", str(os.getpid()), path or "", app or "", *start, *again], cwd="/", env=env, start_new_session=True, **QUIET)
+
+
+def in_background(w, work, done):
+    """Run work() without freezing the pets, then done(result, error) back in the window, if it is still open."""
+    box = []
+    def run():
+        try:
+            box.append((work(), None))
+        except Exception as e:  # offline, refused, damaged: all are told to the person
+            box.append((None, e))
+    def look():
+        if w.winfo_exists():
+            done(*box[0]) if box else w.after(100, look)
+    threading.Thread(target=run, daemon=True).start()
+    w.after(100, look)
+
+
+def check_updates(root, w, button, note):
+    from tkinter import messagebox
+    def say(text, busy=False):
+        note.config(text=text)
+        button.config(state="disabled" if busy else "normal")
+    def checked(version, error):
+        if error:
+            return say("Couldn't check. Are you online?")
+        if not is_newer(version):
+            return say(f"You have the newest version, {VERSION}.")
+        say(f"Version {version} is out.")
+        if not project_folder() and not installed_app():
+            if messagebox.askyesno("DeskPets", f"DeskPets {version} is out. You have {VERSION}.\n\nThis copy can't update itself. Open the download page?", parent=w):
+                open_releases()
+            return
+        if messagebox.askyesno("DeskPets", f"DeskPets {version} is out. You have {VERSION}.\n\nUpdate now? Your pets and settings are kept. The pets close for a moment and come back."
+                               + (" You'll be asked for your password." if PACKAGED else ""), parent=w):
+            say("Downloading...", True)
+            in_background(w, lambda: get_update(version), lambda path, error: ready(version, path, error))
+    def ready(version, path, error):
+        if error:
+            say("Not updated.")
+            return messagebox.showerror("DeskPets", f"DeskPets was not updated.\n\n{error}", parent=w)
+        install_update(version, path)
+        root.destroy()
+    say("Checking...", True)
+    in_background(w, newest, checked)
+
+
+def open_releases():
+    import webbrowser
+    webbrowser.open(RELEASES + "/latest")
+
+
+def after_update(root, pets, version):
+    """The first start after an update: say how it went."""
+    if not is_newer(version):
+        pet = next((p for p in pets if not p.hidden), None)
+        return pet and pet.say(f"Updated to version {VERSION}.")
+    from tkinter import messagebox
+    if messagebox.askyesno("DeskPets", f"DeskPets {version} could not be installed, so you still have {VERSION}. Your pets are safe.\n\nOpen the download page to install it yourself?", icon="warning"):
+        open_releases()
+
+
 def ask_uninstall(root, w):
     from tkinter import messagebox
     folder, files = program_files()
@@ -1909,6 +2065,10 @@ def open_settings(root, pets):
     for m in (1, 2, 3):  # the hook in Claude Code's settings stops at 200 seconds
         tk.Radiobutton(row, text=str(m), value=m, variable=wait, font=FONT, command=lambda: option("WaitMinutes")(wait)).pack(side="left")
     tk.Button(w, text="Connect an AI assistant", command=lambda: open_connect(root, pets), font=FONT, padx=8).pack(anchor="w", pady=(10, 0))
+    row = tk.Frame(w); row.pack(anchor="w", pady=(10, 0))
+    update = tk.Button(row, text="Check for updates", font=FONT, padx=8, command=lambda: check_updates(root, w, update, note))
+    update.pack(side="left")
+    note = tk.Label(row, text=f"Version {VERSION}", font=(FACE, 8)); note.pack(side="left", padx=(8, 0))
     row = tk.Frame(w); row.pack(fill="x", pady=(14, 0))
     tk.Button(row, text="Uninstall DeskPets", command=lambda: ask_uninstall(root, w), font=(FACE, 8)).pack(side="left")
     tk.Button(row, text="Done", command=w.destroy, padx=14).pack(side="right")
@@ -2442,6 +2602,8 @@ if __name__ == "__main__":
         sys.exit(ask(sys.argv[1:]))
     elif "--remove-data" in sys.argv:  # run by the Windows uninstaller
         sys.exit(1 if remove_data() else 0)
+    elif "--newest" in sys.argv:
+        print(newest())
     elif "--hook" in sys.argv:
         try:
             out = hook(json.loads(sys.stdin.buffer.read()))
@@ -2454,4 +2616,7 @@ if __name__ == "__main__":
         if place and MAC and FROZEN and re.match(r"/Volumes/|.*/AppTranslocation/", sys.executable):  # it would vanish, and take the assistants' connections with it
             subprocess.run(["osascript", "-e", 'display alert "Move DeskPets to Applications first" message "Drag DeskPets into your Applications folder, then open it from there."'], **QUIET)
         elif place:
-            start()[0].mainloop()
+            root, everyone = start()
+            if len(sys.argv) == 3 and sys.argv[1] == "--updated" and re.fullmatch(r"\d+(\.\d+)+", sys.argv[2]):
+                root.after(1500, after_update, root, everyone, sys.argv[2])
+            root.mainloop()

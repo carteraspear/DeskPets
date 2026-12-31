@@ -4,7 +4,7 @@ Pixel pets for Windows, Mac and Linux. You start with Braid, a grey tabby cat, a
 
 ## Install
 
-Download the file for your computer from the [latest release](../../releases/latest). You don't need Python. To update, close the pets and install the newer file the same way; your pets and settings are kept.
+Download the file for your computer from the [latest release](../../releases/latest). You don't need Python.
 
 ### Windows
 
@@ -80,8 +80,14 @@ On Linux, install `python3-tk` and `python3-pil`, then run `python3 pets.py`. On
 
 Right-click a pet for its menu:
 
-- **Settings:** start with your computer, squeak, walk around, minutes to wait for an answer, connect an AI assistant, uninstall.
+- **Settings:** start with your computer, squeak, walk around, minutes to wait for an answer, connect an AI assistant, check for updates, uninstall.
 - **My pets:** up to five pets. Create one from a template or from scratch, and change names, personalities, phrases, colors, speech bubbles and squeaks. Drawing saves as you go. **Export** saves a pet as a `.deskpet` file to share. **Import a pet** adds one from a `.deskpet` file, or turns a picture (PNG, BMP, GIF, JPG, TIFF or ICO) into a pet. Small pixel art on a plain or see-through background works best.
+
+## Update
+
+Right-click a pet, choose **Settings**, then **Check for updates**. If there's a newer version, DeskPets asks first, then downloads it, checks it against its published code, installs it and brings your pets back. Your pets and settings are kept. On Linux you'll be asked for your password.
+
+Version 1.6 and older don't have this button. Close the pets and install the newer file over the old one; your pets and settings are kept. If you run it from a Git copy, the button updates that copy with Git.
 
 ## Uninstall
 
@@ -104,7 +110,7 @@ python pets.py --ask "Deploy now?" --option "Yes" --option "Later" --from "My as
 
 ## Security and privacy
 
-- DeskPets makes no internet connections and collects nothing. Settings and drawings stay on your computer, in `%APPDATA%\DeskPets` on Windows, `~/.local/share/DeskPets` on Linux and `~/Library/Application Support/DeskPets` on a Mac, or in the project folder when you run it with Python.
+- DeskPets collects nothing. It goes online only when you press **Check for updates**, to get the version number and the update from this GitHub page. Settings and drawings stay on your computer, in `%APPDATA%\DeskPets` on Windows, `~/.local/share/DeskPets` on Linux and `~/Library/Application Support/DeskPets` on a Mac, or in the project folder when you run it with Python.
 - Questions travel over a local pipe that never touches the network. Both sides prove they know a random key stored in `pipe.key`, so another user on the computer can't ask or answer in your name. A program already running as you can read that key, as it can any of your files.
 - Your assistant acts on the answers you give a pet, so read the question before you click.
 - Pet files are plain data. Importing one never runs code.
@@ -122,11 +128,12 @@ python test_share.py
 python test_uninstall.py
 python test_security.py
 python test_first_run.py
+python test_update.py
 pyinstaller DeskPets.spec
 python test_exe.py
 ```
 
-`python3 build_linux.py` makes `deskpets.deb` on Linux. On Windows, PyInstaller makes `dist/DeskPets`, and on a Mac `dist/DeskPets.app` (run `python build_linux.py icon` first). [Inno Setup](https://jrsoftware.org/isinfo.php) turns the Windows folder into the installer with `ISCC installer.iss`. The `test_install` checks install and uninstall for real, so only run them on a throwaway machine. Pushing a tag such as `v1.0` makes GitHub do all of the above and publish the release.
+`python3 build_linux.py` makes `deskpets.deb` on Linux. On Windows, PyInstaller makes `dist/DeskPets`, and on a Mac `dist/DeskPets.app` (run `python build_linux.py icon` first). [Inno Setup](https://jrsoftware.org/isinfo.php) turns the Windows folder into the installer with `ISCC installer.iss`. The `test_install` checks install and uninstall for real, so only run them on a throwaway machine. To release, set `VERSION` in `pets.py` and push a matching tag. A tag such as `v1.7` makes GitHub do all of the above and publish the release.
 
 ## License
 
