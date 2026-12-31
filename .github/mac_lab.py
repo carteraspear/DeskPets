@@ -1,53 +1,41 @@
-"""Temporary: compares fixes on a Mac. Removed before release."""
-import os, tempfile, time
+"""Temporary: a real mouse and keyboard on a Mac, with another app in front. Removed before release."""
+import ctypes as C, os, subprocess, sys, tempfile, time
 import pets
 from PIL import ImageGrab
 pets.HERE = tempfile.mkdtemp(dir="/tmp")
-root, live = pets.start()
-tk = pets.tk
+root, live = pets.start(); pet = live[0]; tk = pets.tk
 def wait(s):
     end = time.time() + s
-    while time.time() < end: root.update(); time.sleep(0.02)
+    while time.time() < end: root.update(); time.sleep(0.01)
 def shot(n): ImageGrab.grab().save(f"shot-lab-{n}.png")
-def style(w, a="plain", b="none"): w.tk.call("::tk::unsupported::MacWindowStyle", "style", w, a, b)
-def top(w): w.attributes("-topmost", True)
-def clear(w): w.attributes("-transparent", True)
-def v0(w): style(w); top(w); clear(w)
-def v1(w): style(w); clear(w); top(w)
-def v2(w): v0(w); w.after(400, lambda: top(w))
-def v3(w): v0(w); w.after(400, lambda: (w.attributes("-topmost", False), top(w)))
-def v4(w): w.overrideredirect(True); top(w); clear(w)
-def v5(w): style(w, "help", "none"); top(w); clear(w)
-def v6(w): style(w, "floating", "none"); top(w); clear(w)
-def v7(w): style(w); top(w)
-wins = []
-for i, v in enumerate((v0, v1, v2, v3, v4, v5, v6, v7)):
-    w = tk.Toplevel(root, bg="systemTransparent"); w.geometry(f"+{100 + 80 * i}+200")
-    try: v(w)
-    except Exception as e: print("v", i, e)
-    c = tk.Canvas(w, bg="systemTransparent", highlightthickness=0, width=60, height=60); c.pack()
-    c.create_rectangle(5, 5, 55, 55, fill="#ff4040"); c.create_text(30, 30, text=str(i), font=("Helvetica", 24)); wins.append(w)
-wait(1)
-mine = list(pets.open_windows.values())[0]; mine.lift(); mine.focus_force(); wait(1); shot("top")
-print([(i, w.attributes("-topmost")) for i, w in enumerate(wins)], "pet", live[0].win.attributes("-topmost"))
-for w in wins: w.lift()
-wait(0.5); shot("lifted"); mine.lift(); mine.focus_force(); wait(0.5)
-import subprocess; subprocess.run(["open", "-a", "Finder"]); wait(1); shot("finder")
-for w in wins: w.destroy()
-for w in list(pets.open_windows.values()): w.destroy()
-wait(0.3)
+class P(C.Structure): _fields_ = [("x", C.c_double), ("y", C.c_double)]
+q = C.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+q.CGEventCreateMouseEvent.restype = q.CGEventCreateKeyboardEvent.restype = C.c_void_p
+q.CGEventCreateMouseEvent.argtypes = [C.c_void_p, C.c_uint32, P, C.c_uint32]; q.CGEventCreateKeyboardEvent.argtypes = [C.c_void_p, C.c_uint16, C.c_bool]
+q.CGEventPost.argtypes = [C.c_uint32, C.c_void_p]; q.CGEventKeyboardSetUnicodeString.argtypes = [C.c_void_p, C.c_ulong, C.c_void_p]
+def mouse(kind, x, y, b=0): q.CGEventPost(0, q.CGEventCreateMouseEvent(None, kind, P(x, y), b)); wait(0.15)
+def click(x, y): mouse(5, x, y); mouse(1, x, y); mouse(2, x, y)
+def key(ch, code=0):
+    for down in (True, False):
+        e = q.CGEventCreateKeyboardEvent(None, code, down)
+        if ch: q.CGEventKeyboardSetUnicodeString(e, 1, C.byref(C.c_uint16(ord(ch))))
+        q.CGEventPost(0, e); wait(0.05)
 def walk(w):
     for x in w.winfo_children(): yield x; yield from walk(x)
-pets.open_pets(root, live); wait(1); shot("list-plain")
-w = list(pets.open_windows.values())[0]
-bs = [x for x in walk(w) if isinstance(x, tk.Button)]
-for b in bs: tk.Label.configure(b, state=b["state"])
-wait(0.5); shot("list-restate")
-for b in bs: h = b["padx"]; tk.Label.configure(b, padx=0); tk.Label.configure(b, padx=h)
-wait(0.5); shot("list-repad")
-for b in bs: b.event_generate("<Expose>")
-wait(0.5); shot("list-expose")
-w.destroy(); wait(0.3)
-real = tk.Button.__init__
-def flat(self, *a, **k): real(self, *a, **k); tk.Label.configure(self, highlightthickness=0)
-tk.Button.__init__ = flat; pets.open_pets(root, live); wait(1); shot("list-noring")
+for w in list(pets.open_windows.values()): w.destroy()
+wait(0.5)
+got = []
+bubble = pets.Bubble(pet, "Test", "Type here?", {"options": [{"label": "Yes"}, {"label": "No"}]}, got.append, lambda: got.append("skip")) if len(sys.argv) < 2 else None
+pet.bubble = bubble
+subprocess.run(["open", "-a", "Finder"]); wait(2)
+print("trusted", q.AXIsProcessTrusted(), "focus before", root.focus_displayof())
+e = next(x for x in walk(bubble.win) if isinstance(x, tk.Entry))
+click(e.winfo_rootx() + 40, e.winfo_rooty() + e.winfo_height() // 2); wait(0.5)
+for ch in "hello mac": key(ch)
+wait(0.3); print("typed", repr(e.get())); shot("typed")
+key(None, 36); wait(0.5); print("answer", got)
+bubble.win.destroy(); pet.bubble = None; wait(0.3)
+x0, y0 = pet.x, pet.y; cx, cy = x0 + pet.size // 2, y0 + pet.size // 2
+mouse(5, cx, cy); mouse(1, cx, cy); mouse(6, cx - 100, cy - 200); mouse(6, cx - 200, cy - 300); print("held", (x0, y0), (pet.x, pet.y)); shot("held")
+mouse(2, cx - 200, cy - 300); wait(2); print("landed", (pet.x, pet.y))
+pets.open_pets(root, live); wait(1); shot("list")

@@ -87,12 +87,12 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install pyinstaller==6.22.3 pillow
-      - run: PYTHONPATH=. python .github/mac_lab.py || true
       - run: python test_pets.py --shots
       - run: python test_share.py --shots
       - run: python test_uninstall.py
       - run: python test_security.py
       - run: python test_first_run.py --shots
+      - run: PYTHONPATH=. python .github/mac_lab.py || true
       - name: Build the app and its disk image
         env:
           TAG: ${{ github.ref_name }}

@@ -2344,7 +2344,9 @@ def mac_button():
     class Button(tk.Label):
         def __init__(self, master=None, command=None, **k):
             self.command = command
-            super().__init__(master, **{"relief": "raised", "bd": 2, "padx": 4, "pady": 3, "takefocus": 1, "highlightthickness": 1, **k})
+            super().__init__(master, **{"relief": "raised", "bd": 2, "padx": 4, "pady": 3, "takefocus": 1, "highlightthickness": 0, **k})
+            self.bind("<FocusIn>", lambda e: tk.Label.configure(self, highlightthickness=2))  # a ring drawn from the start leaves lines across the text
+            self.bind("<FocusOut>", lambda e: tk.Label.configure(self, highlightthickness=0))
             self.bind("<Button-1>", lambda e: self["state"] != "disabled" and tk.Label.configure(self, state="active"))
             self.bind("<ButtonRelease-1>", self.let_go)
             for key in ("<space>", "<Return>"):
