@@ -4,7 +4,7 @@
   python  pets.py --ask "Question?" [--option A --option B] [--from Name]
                           for any other assistant: prints the answer, or exits with code 1
 """
-import argparse, colorsys, ctypes, functools, getpass, itertools, json, math, os, queue, random, re, shlex, shutil, struct, subprocess, sys, tempfile, threading, time, wave
+import argparse, colorsys, ctypes, functools, getpass, itertools, json, math, os, queue, random, re, shlex, shutil, struct, subprocess, sys, tempfile, threading, time, types, wave
 from ctypes import wintypes
 from multiprocessing import AuthenticationError
 from multiprocessing.connection import Client, Listener, answer_challenge, deliver_challenge
@@ -280,6 +280,13 @@ def work_area(x, y):
     m = _Monitor(size=ctypes.sizeof(_Monitor))
     u.GetMonitorInfoW(u.MonitorFromPoint(wintypes.POINT(int(x), int(y)), 2), ctypes.byref(m))
     return tuple(m.work)
+
+
+def mouse_down():
+    """Is the left button really down? Macs only."""
+    held = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices").CGEventSourceButtonState
+    held.restype, held.argtypes = ctypes.c_bool, (ctypes.c_int32, ctypes.c_uint32)
+    return held(0, 0)
 
 
 def bare(w):
@@ -824,8 +831,6 @@ class Pet:
         self.pic.bind("<Button-1>", self.press)
         self.pic.bind("<B1-Motion>", self.drag)
         self.pic.bind("<ButtonRelease-1>", self.release)
-        if MAC:  # a quick first move that leaves the pet arrives as this instead of as a drag
-            self.pic.bind("<Leave>", self.drag)
         self.step()
 
     def paint(self):
@@ -969,7 +974,12 @@ class Pet:
             self.x, self.y, self.vy = e.x_root - gx, e.y_root - gy, 0
             self.target = self.x
             self.win.geometry(f"+{self.x}+{self.y}")
-    def release(self, e):
+    def release(self, e=None):
+        if MAC and self.grab and mouse_down():  # a quick first move off the pet makes Tk report this early, so follow the mouse from here
+            x, y = self.win.winfo_pointerxy()
+            self.drag(types.SimpleNamespace(x_root=x, y_root=y))
+            self.win.after(15, self.release)
+            return
         self.grab = None
         if not self.moved:
             self.chat()

@@ -45,5 +45,5 @@ def jump(n):
     print("JUMP", n, where()); mouse(2, cx - 200, cy - 300); wait(0.3); print("   ", n, where(), log[:12]); pet.close(); wait(2)
 jump("first"); jump("second")
 cx, cy = pet.x + 20, pet.y + 3; log.clear(); mouse(5, cx, cy); mouse(1, cx, cy)
-for k in range(1, 6): mouse(6, cx - 4 * k, cy - 10 * k)
-print("EDGE", where()); mouse(2, cx - 20, cy - 50); wait(0.3); print("   ", where(), log[:9])
+for k in range(1, 16): mouse(6, cx - 4 * k, cy - 10 * k)
+print("EDGE", where()); mouse(2, cx - 60, cy - 150); wait(0.3); print("   ", where(), log[:9])
