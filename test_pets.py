@@ -228,6 +228,7 @@ pets.read_person(fern.who, {"bubble": {"Background": 5, "Flower": "red", "x": "#
 def sound(p): return open(p.squeak, "rb").read()
 high, low = sound(fern), sound(clamp); assert high != low
 assert high == open(pets.make_squeak("check", 1100), "rb").read() and low == open(pets.make_squeak("check", 700), "rb").read()
+os.remove(pets.make_squeak("check", 700))
 pets.Editor(mw, pet); snap(mw, "shot-squeak.png")
 for name, want in (("Low", low), ("High", high)):
     next(b for b in widgets(mw) if isinstance(b, tkinter.Radiobutton) and b["text"] == name).invoke()
