@@ -83,9 +83,9 @@ for who in (fern, clamp):
             b = o.get(i * z, j * z) if not o.transparency_get(i * z, j * z) else None
             assert a == want.get((i, j), b), (i, j, a, b)
     for _ in range(3): root.update(); pets.time.sleep(0.06)
-    assert who.pic["image"] in (str(img), str(who.img["treat shut"])); snap2 = "shot-treat-%s.png" % who.key
+    assert who.worn in (img, who.img["treat shut"]); snap2 = "shot-treat-%s.png" % who.key
     shot(who, snap2)
-who.close(); wait(lambda: who.pic["image"] not in (str(img), str(who.img["treat shut"]))); assert 4.5 < pets.time.time() - then < 7
+who.close(); wait(lambda: who.worn not in (img, who.img["treat shut"])); assert 4.5 < pets.time.time() - then < 7
 
 # closing one pet hands its question to the other, and it can come back
 p = run_hook(STOP); wait(lambda: fern.shown); fern.hide(); assert clamp.shown and not fern.queue
@@ -112,7 +112,8 @@ for way in (-150, 150):
     assert (fern.x - x) * way > 0, (way, x, fern.x, fern.target, fern.area())
     if "--shots" in sys.argv:
         from PIL import ImageGrab
-        ImageGrab.grab((fern.x, fern.y, fern.x + fern.size, fern.y + fern.size)).save(f"shot-walk{way}.png")
+        seen = ImageGrab.grab((fern.x, fern.y, fern.x + fern.size, fern.y + fern.size)).convert("RGB"); seen.save(f"shot-walk{way}.png")
+        assert len(seen.getcolors(99999)) > 4, "the pet is not on the screen"
 
 # settings: change, save, reload, ignore damage
 def button(w, text): return next(b for b in widgets(w) if isinstance(b, (tkinter.Button, tkinter.Checkbutton)) and b["text"] == text)

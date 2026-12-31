@@ -297,6 +297,13 @@ def bare(w):
         w.bind("<Map>", lambda e: e.widget is w and w.parts and x11().shape(w))
 
 
+def see_through_image(canvas, x, y, img, tags=""):
+    """Draw a picture at its top left corner. Macs only draw pictures over something solid, so there each square gets one underneath."""
+    for px, py, pw, ph in img.parts if MAC else ():
+        canvas.create_rectangle(x + px, y + py, x + px + pw, y + py + ph, fill="#262230", width=0, tags=tags)
+    canvas.create_image(x, y, image=img, anchor="nw", tags=tags)
+
+
 def cut_out(w, parts):
     """On Linux, trim the window to these boxes (x, y, width, height). Windows and Macs do it by colour."""
     if LINUX and parts is not w.parts:
@@ -801,8 +808,9 @@ class Pet:
             self.art["right%d" % i], self.art["left%d" % i] = rows, [r[::-1] for r in rows]
         self.win = w = tk.Toplevel(root, bg=KEY)
         w.title(self.name); bare(w)
-        self.pic = tk.Label(w, bg=KEY, bd=0)
+        self.pic = tk.Canvas(w, bg=KEY, highlightthickness=0) if MAC else tk.Label(w, bg=KEY, bd=0)
         self.pic.pack()
+        self.worn = None
         self.paint()
         self.tune()
         l, t, r, b = work_area(0, 0)
@@ -836,8 +844,17 @@ class Pet:
         self.wear("open")
 
     def wear(self, look):
-        self.pic.config(image=self.img[look])
-        cut_out(self.win, self.img[look].parts)
+        img = self.img[look]
+        if img is self.worn:
+            return
+        self.worn = img
+        if MAC:
+            self.pic.delete("all")
+            self.pic.config(width=img.width(), height=img.height())
+            see_through_image(self.pic, 0, 0, img)
+        else:
+            self.pic.config(image=img)
+            cut_out(self.win, img.parts)
 
     def original(self, frame):
         pal = palette(self.key)
@@ -1166,7 +1183,7 @@ class Bubble:
         self.canvas.config(width=self.w, height=self.h)
         self.canvas.create_window(int(15 * u), int(18 * u), window=box, anchor="nw")
         self.close, self.flower = lambda: pet.dismiss(), picture(pet.root, FLOWER, palette("Bubble", chosen), max(2, round(3 * u)))
-        self.canvas.create_image(self.w, 0, image=self.flower, anchor="ne", tags="flower")
+        see_through_image(self.canvas, self.w - self.flower.width(), 0, self.flower, "flower")
         self.canvas.tag_bind("flower", "<Button-1>", lambda e: self.close())
         self.canvas.tag_bind("flower", "<Enter>", lambda e: self.canvas.config(cursor="hand2"))
         self.canvas.tag_bind("flower", "<Leave>", lambda e: self.canvas.config(cursor=""))
