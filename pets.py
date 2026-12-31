@@ -149,7 +149,7 @@ def serve(inbox, secret):
         os.makedirs(os.path.dirname(PIPE), mode=0o700, exist_ok=True)
         if os.path.exists(PIPE):
             os.remove(PIPE)  # left behind by a crash: only one copy of the pets runs at a time
-    with Listener(PIPE, PIPE_KIND) as srv:
+    with Listener(PIPE, PIPE_KIND, backlog=32) as srv:  # Macs refuse callers when the line is full
         while True:
             try:
                 conn = srv.accept()

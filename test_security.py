@@ -28,6 +28,7 @@ def listening():  # the socket file shows up a moment before it accepts anyone
     try: Client(pets.PIPE, pets.PIPE_KIND).close(); return True
     except OSError: return False
 assert spin(10, listening)
+crowd = [Client(pets.PIPE, pets.PIPE_KIND) for _ in range(10)]; [c.close() for c in crowd]  # many at once are all let in
 stalled = Client(pets.PIPE, pets.PIPE_KIND)  # connects and says nothing: must not block others
 for wrong in (None, b"y" * 32):  # a stranger without the key
     done = []
