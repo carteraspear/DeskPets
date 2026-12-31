@@ -19,6 +19,7 @@ try:
         time.sleep(0.2); assert app.poll() is None, "it closed by itself"
         if os.path.exists(pipe): break
     else: raise AssertionError("it never started listening")
+    time.sleep(0.5)  # the socket file shows up a moment before it accepts anyone
     assert [p["name"] for p in json.load(open(os.path.join(data, "my_pets.json")))] == ["Braid"]
     with Client(pipe, "AF_UNIX", authkey=open(os.path.join(data, "pipe.key"), "rb").read()) as c:
         c.send_bytes(json.dumps({"input": {"questions": [{"question": "Hi?", "options": []}]}, "stop": False, "from": "test"}).encode())

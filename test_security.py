@@ -24,7 +24,10 @@ def spin(seconds, cond=lambda: False):
     while time.time() < end and not cond(): root.update(); time.sleep(0.03)
     return cond()
 good = {"input": {"questions": [{"question": "Hi?", "options": [{"label": "Yes"}]}]}, "stop": False, "from": "t"}
-assert spin(10, lambda: pets.WIN or os.path.exists(pets.PIPE))
+def listening():  # the socket file shows up a moment before it accepts anyone
+    try: Client(pets.PIPE, pets.PIPE_KIND).close(); return True
+    except OSError: return False
+assert spin(10, listening)
 stalled = Client(pets.PIPE, pets.PIPE_KIND)  # connects and says nothing: must not block others
 for wrong in (None, b"y" * 32):  # a stranger without the key
     done = []

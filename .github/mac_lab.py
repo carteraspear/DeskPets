@@ -26,7 +26,7 @@ for w in list(pets.open_windows.values()): w.destroy()
 wait(0.5)
 got = []
 bubble = pets.Bubble(pet, "Test", "Type here?", {"options": [{"label": "Yes"}, {"label": "No"}]}, got.append, lambda: got.append("skip")) if len(sys.argv) < 2 else None
-pet.bubble = bubble
+pet.bubble, pet.bubble_ticks = bubble, 10 ** 9
 subprocess.run(["open", "-a", "Finder"]); wait(2)
 print("trusted", q.AXIsProcessTrusted(), "focus before", root.focus_displayof())
 e = next(x for x in walk(bubble.win) if isinstance(x, tk.Entry))
@@ -34,7 +34,7 @@ click(e.winfo_rootx() + 40, e.winfo_rooty() + e.winfo_height() // 2); wait(0.5)
 for ch in "hello mac": key(ch)
 wait(0.3); print("typed", repr(e.get())); shot("typed")
 key(None, 36); wait(0.5); print("answer", got)
-bubble.win.destroy(); pet.bubble = None; wait(0.3)
+pet.close(); wait(0.3)
 x0, y0 = pet.x, pet.y; cx, cy = x0 + pet.size // 2, y0 + pet.size // 2
 mouse(5, cx, cy); mouse(1, cx, cy); mouse(6, cx - 100, cy - 200); mouse(6, cx - 200, cy - 300); print("held", (x0, y0), (pet.x, pet.y)); shot("held")
 mouse(2, cx - 200, cy - 300); wait(2); print("landed", (pet.x, pet.y))
