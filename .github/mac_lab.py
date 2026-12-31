@@ -24,18 +24,23 @@ def walk(w):
     for x in w.winfo_children(): yield x; yield from walk(x)
 for w in list(pets.open_windows.values()): w.destroy()
 wait(0.5)
-got = []
-bubble = pets.Bubble(pet, "Test", "Type here?", {"options": [{"label": "Yes"}, {"label": "No"}]}, got.append, lambda: got.append("skip")) if len(sys.argv) < 2 else None
-pet.bubble, pet.bubble_ticks = bubble, 10 ** 9
-subprocess.run(["open", "-a", "Finder"]); wait(2)
-print("trusted", q.AXIsProcessTrusted(), "focus before", root.focus_displayof())
-e = next(x for x in walk(bubble.win) if isinstance(x, tk.Entry))
-click(e.winfo_rootx() + 40, e.winfo_rooty() + e.winfo_height() // 2); wait(0.5)
-for ch in "hello mac": key(ch)
-wait(0.3); print("typed", repr(e.get())); shot("typed")
-key(None, 36); wait(0.5); print("answer", got)
-pet.close(); wait(0.3)
-x0, y0 = pet.x, pet.y; cx, cy = x0 + pet.size // 2, y0 + pet.size // 2
-mouse(5, cx, cy); mouse(1, cx, cy); mouse(6, cx - 100, cy - 200); mouse(6, cx - 200, cy - 300); print("held", (x0, y0), (pet.x, pet.y)); shot("held")
-mouse(2, cx - 200, cy - 300); wait(2); print("landed", (pet.x, pet.y))
-pets.open_pets(root, live); wait(1); shot("list")
+log = []
+def watch(w, n):
+    for ev in ("<Button-1>", "<B1-Motion>", "<Motion>", "<ButtonRelease-1>", "<Enter>", "<Leave>"):
+        w.bind(ev, lambda e, ev=ev: log.append((ev[1:-1], e.x, e.y, e.state)), add="+")
+def style(w, a="plain", b="none"): w.tk.call("::tk::unsupported::MacWindowStyle", "style", w, a, b)
+def make(n, prep):
+    w = tk.Toplevel(root, bg="white"); w.geometry("80x80+500+200"); prep(w)
+    c = tk.Canvas(w, bg="white", highlightthickness=0, width=80, height=80); c.pack(); c.create_rectangle(0, 0, 80, 80, fill="red"); return w, c
+def go(n, cx, cy, where):
+    log.clear(); mouse(5, cx - 3, cy); mouse(5, cx, cy); mouse(1, cx, cy)
+    for k in range(1, 5): mouse(6, cx - 30 * k, cy - 20 * k)
+    print("DRAG", n, "pressed", bool(q.CGEventSourceButtonState(0, 0)), where()); mouse(2, cx - 120, cy - 80); wait(0.3); print("   ", where(), log[:14])
+q.CGEventSourceButtonState.restype = C.c_bool; q.CGEventSourceButtonState.argtypes = [C.c_int32, C.c_uint32]
+for n, prep in (("normal", lambda w: None), ("topmost", lambda w: w.attributes("-topmost", True)), ("plain", style), ("clear", lambda w: w.attributes("-transparent", True)), ("bare", pets.bare),
+                ("override", lambda w: w.overrideredirect(True))):
+    w, c = make(n, prep); wait(0.6); watch(c, n); go(n, c.winfo_rootx() + 40, c.winfo_rooty() + 40, w.geometry); w.destroy(); wait(0.2)
+watch(pet.pic, "pet"); pet.close()
+for k in range(2): go("pet", pet.x + pet.size // 2, pet.y + pet.size // 2, lambda: (pet.x, pet.y, pet.moved, bool(pet.grab))); wait(1.5)
+subprocess.run(["open", "-a", "Finder"]); wait(1); go("pet, Finder in front", pet.x + pet.size // 2, pet.y + pet.size // 2, lambda: (pet.x, pet.y, pet.moved, bool(pet.grab)))
+print("pet window", pet.win.geometry(), pet.pic.winfo_rootx(), pet.pic.winfo_rooty())
