@@ -20,9 +20,9 @@ p = run_hook(STOP); assert p.stdout.read() == b"" and p.wait() == 0  # pets clos
 
 root, everyone = pets.start(); fern, clamp = everyone
 # ignore the real mouse, so using the computer during the test can't change the result
-for pet in everyone: pet.win.attributes("-disabled", True)
+for pet in everyone: pets.WIN and pet.win.attributes("-disabled", True)
 make = pets.Bubble.__init__
-def make_disabled(self, *a, **k): make(self, *a, **k); self.win.attributes("-disabled", True)
+def make_disabled(self, *a, **k): make(self, *a, **k); pets.WIN and self.win.attributes("-disabled", True)
 pets.Bubble.__init__ = make_disabled
 def widgets(w): return [w] + [x for c in w.winfo_children() for x in widgets(c)]
 def wait(cond, n=200):
@@ -47,9 +47,11 @@ two = {"questions": [
     {"question": "Which extras? \u00e9", "header": "X", "multiSelect": True, "options": [{"label": "Logs", "description": ""}, {"label": "Tests", "description": ""}]}]}
 p = run_hook({"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion", "tool_input": two, "cwd": "C:/x/demo"})
 wait(lambda: clamp.shown); shot(clamp, "shot-clamp.png")
-def spoken(w): b = pets.ctypes.create_unicode_buffer(200); pets.ctypes.windll.user32.GetWindowTextW(pets.wintypes.HWND(w.winfo_id()), b, 200); return b.value
-names = {spoken(w) for w in widgets(clamp.bubble.win)}  # what a screen reader gets
-assert {"Which database?", "SQLite. One file, nothing to install", "Type your own answer", "Send"} <= names, names
+if pets.WIN:
+  def spoken(w): b = pets.ctypes.create_unicode_buffer(200); pets.ctypes.windll.user32.GetWindowTextW(pets.wintypes.HWND(w.winfo_id()), b, 200); return b.value
+if pets.WIN:
+  names = {spoken(w) for w in widgets(clamp.bubble.win)}  # what a screen reader gets
+if pets.WIN: assert {"Which database?", "SQLite. One file, nothing to install", "Type your own answer", "Send"} <= names, names
 click(clamp, "SQLite")
 for w in widgets(clamp.bubble.win):
     if isinstance(w, tkinter.Checkbutton): w.invoke()
@@ -81,9 +83,9 @@ for who in (fern, clamp):
             b = o.get(i * z, j * z) if not o.transparency_get(i * z, j * z) else None
             assert a == want.get((i, j), b), (i, j, a, b)
     for _ in range(3): root.update(); pets.time.sleep(0.06)
-    assert who.pic["image"] in (str(img), str(who.img["treat shut"])); snap2 = "shot-treat-%s.png" % who.key
+    assert who.worn in (img, who.img["treat shut"]); snap2 = "shot-treat-%s.png" % who.key
     shot(who, snap2)
-who.close(); wait(lambda: who.pic["image"] not in (str(img), str(who.img["treat shut"]))); assert 4.5 < pets.time.time() - then < 7
+who.close(); wait(lambda: who.worn not in (img, who.img["treat shut"])); assert 4.5 < pets.time.time() - then < 7
 
 # closing one pet hands its question to the other, and it can come back
 p = run_hook(STOP); wait(lambda: fern.shown); fern.hide(); assert clamp.shown and not fern.queue
@@ -95,7 +97,7 @@ fern.show(); assert fern.win.winfo_viewable() or not root.update()
 class E: pass
 def ev(x, y): e = E(); e.x_root, e.y_root = x, y; return e
 floor = fern.area()[3] - fern.size
-played = []; real = pets.winsound.PlaySound; pets.winsound.PlaySound = lambda *a: (played.append(a), "--shots" in sys.argv and real(*a))
+played = []; real = pets.play; pets.play = lambda *a: (played.append(a), "--shots" in sys.argv and real(*a))
 fern.press(ev(fern.x + 9, fern.y + 9)); fern.drag(ev(fern.x + 9, fern.y - 400)); high = fern.y
 fern.drag(ev(fern.x + 9, fern.y + 9)); assert len(played) == 1  # one squeak per pick-up
 for _ in range(10): root.update(); pets.time.sleep(0.03)
@@ -110,7 +112,8 @@ for way in (-150, 150):
     assert (fern.x - x) * way > 0, (way, x, fern.x, fern.target, fern.area())
     if "--shots" in sys.argv:
         from PIL import ImageGrab
-        ImageGrab.grab((fern.x, fern.y, fern.x + fern.size, fern.y + fern.size)).save(f"shot-walk{way}.png")
+        seen = ImageGrab.grab((fern.x, fern.y, fern.x + fern.size, fern.y + fern.size)).convert("RGB"); seen.save(f"shot-walk{way}.png")
+        assert len(seen.getcolors(99999)) > 4, "the pet is not on the screen"
 
 # settings: change, save, reload, ignore damage
 def button(w, text): return next(b for b in widgets(w) if isinstance(b, (tkinter.Button, tkinter.Checkbutton)) and b["text"] == text)
@@ -120,11 +123,11 @@ def snap(w, name):
     for _ in range(10): root.update(); pets.time.sleep(0.05)
     ImageGrab.grab((w.winfo_rootx(), w.winfo_rooty(), w.winfo_rootx() + w.winfo_width(), w.winfo_rooty() + w.winfo_height())).save(name)
 pets.open_settings(root, clamp.all); sw = pets.open_windows["Settings"]; snap(sw, "shot-settings.png")
-button(sw, "Squeak when moved").invoke(); button(sw, "Walk around").invoke()
-button(sw, "Start with Windows").invoke(); assert os.path.exists(pets.STARTUP)
-button(sw, "Start with Windows").invoke(); assert not os.path.exists(pets.STARTUP)
-os.remove(pets.SHORTCUT); button(sw, "Start with Windows").invoke(); assert os.path.getsize(pets.STARTUP) > 200  # makes its own
-button(sw, "Start with Windows").invoke()
+login = "Start with Windows" if pets.WIN else "Start when I log in"; button(sw, "Squeak when moved").invoke(); button(sw, "Walk around").invoke()
+button(sw, login).invoke(); assert os.path.exists(pets.STARTUP)
+button(sw, login).invoke(); assert not os.path.exists(pets.STARTUP)
+os.remove(pets.SHORTCUT); button(sw, login).invoke(); assert os.path.getsize(pets.STARTUP) > (200 if pets.WIN else 40)  # makes its own
+button(sw, login).invoke()
 next(b for b in widgets(sw) if isinstance(b, tkinter.Radiobutton) and b["text"] == "2").invoke()
 pets.options.update(Squeak=True, Walk=True, WaitMinutes=3); pets.load_settings()
 assert pets.options == {"Squeak": False, "Walk": False, "WaitMinutes": 2}
@@ -151,7 +154,7 @@ def boxes(): return [b for b in widgets(mw) if b.winfo_class() == "TCombobox"]
 assert [b.get() for b in boxes()] == ["Shy", "Productive"]
 
 # a new pet, with the pointer's tip deciding the square
-button(mw, "Create a new pet").invoke(); ed = mw.editor; pet = everyone[2]; c = ed.cell; pet.win.attributes("-disabled", True)
+button(mw, "Create a new pet").invoke(); ed = mw.editor; pet = everyone[2]; c = ed.cell; pets.WIN and pet.win.attributes("-disabled", True)
 assert pet.hidden and button(mw, "Show on desktop")["state"] == "disabled"
 cv = ed.canvas["front"]; root.update()
 for x, y in ((0, 0), (c - 1, c - 1), (c, c), (20 * c - 1, 20 * c - 1)):
@@ -225,6 +228,7 @@ pets.read_person(fern.who, {"bubble": {"Background": 5, "Flower": "red", "x": "#
 def sound(p): return open(p.squeak, "rb").read()
 high, low = sound(fern), sound(clamp); assert high != low
 assert high == open(pets.make_squeak("check", 1100), "rb").read() and low == open(pets.make_squeak("check", 700), "rb").read()
+os.remove(pets.make_squeak("check", 700))
 pets.Editor(mw, pet); snap(mw, "shot-squeak.png")
 for name, want in (("Low", low), ("High", high)):
     next(b for b in widgets(mw) if isinstance(b, tkinter.Radiobutton) and b["text"] == name).invoke()

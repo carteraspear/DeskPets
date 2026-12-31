@@ -14,7 +14,7 @@ def ask(*args): return run([sys.executable, pets.__file__, "--ask", *args])
 p = ask("Anyone?"); out, err = p.communicate(); assert (p.returncode, out) == (1, b"") and b"Ask in the chat" in err  # pets closed
 
 root, everyone = pets.start(); fern, clamp = everyone
-for x in everyone: x.win.attributes("-disabled", True)
+for x in everyone: pets.WIN and x.win.attributes("-disabled", True)
 def widgets(w): return [w] + [x for c in w.winfo_children() for x in widgets(c)]
 def button(w, text): return next(b for b in widgets(w) if isinstance(b, tkinter.Button) and b["text"].startswith(text))
 def wait(cond, n=600):  # up to 30 seconds, for slow machines
@@ -34,10 +34,10 @@ def answer(p, text):
 # the command, exactly as handed out, in all three shells
 command = pets.ask_command()
 # Git Bash by its full path: plain "bash" can be Windows' own Linux launcher
-bash = next(str(d / "bin/bash.exe") for d in pathlib.Path(shutil.which("git")).parents if (d / "bin/bash.exe").exists() and (d / "cmd").exists())
-shells = [["powershell", "-NoProfile", "-Command", command], [bash, "-c", command]]
+bash = "bash" if not pets.WIN else next(str(d / "bin/bash.exe") for d in pathlib.Path(shutil.which("git")).parents if (d / "bin/bash.exe").exists() and (d / "cmd").exists())
+shells = [["powershell", "-NoProfile", "-Command", command], [bash, "-c", command]] if pets.WIN else [["sh", "-c", command], [bash, "-c", command]]
 for shell in shells: assert answer(run(shell), "Second choice") == (0, "Second choice"), shell
-assert answer(run("cmd /d /c " + command), "First choice") == (0, "First choice")
+if pets.WIN: assert answer(run("cmd /d /c " + command), "First choice") == (0, "First choice")
 p = ask("Caf\u00e9?", "--option", "Oui \u00e9", "--from", "Helper"); wait(lambda: clamp.shown); assert clamp.shown["from"] == "Helper"
 assert answer(p, "Oui") == (0, "Oui \u00e9")
 assert answer(ask("Open?"), "Answer in the app") == (1, "")
